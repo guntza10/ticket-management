@@ -1,5 +1,6 @@
 import createDOMPurify from "dompurify";
 import { JSDOM } from "jsdom";
+import { FORBIDDEN_BODY_HTML_TAGS } from "../../../core/sanitize-html.ts";
 
 /**
  * The window DOMPurify parses into.
@@ -63,7 +64,8 @@ const purify = createDOMPurify(window);
  * of it** until somebody writes its own key-set array and asserts against it.
  * The three that exist are not a rule the fourth inherits.
  *
- * **DOMPurify's defaults are used as they come.** They drop `<script>`, event-handler attributes and `javascript:` URLs while
+ * **DOMPurify's defaults are used as they come, with one list added.** They
+ * drop `<script>`, event-handler attributes and `javascript:` URLs while
  * keeping tables, lists, links, images and inline `style` attributes.
  * `<style>` blocks and `<head>` do **not** survive them (measured), so a mail's
  * own stylesheet is gone by the time anything reads this column — that is a
@@ -71,6 +73,14 @@ const purify = createDOMPurify(window);
  * loosen. A hand-written `ALLOWED_TAGS` would be a narrower list this project
  * has no evidence for and would then have to maintain, against a library
  * allow-list that has been attacked for a decade.
+ *
+ * **The one addition is `FORBID_TAGS`, and it is not about running code.**
+ * `<form>` and `<input>` run none, so the defaults keep them — and rendered on
+ * a ticket page that is a credential prompt built from a stranger's email. The
+ * list lives in `core/sanitize-html.ts` because the render pass in
+ * `client/src/features/tickets/components/TicketBody.tsx` must forbid exactly
+ * the same tags; read that file for the measurement and for what the list
+ * deliberately does not cover.
  *
  * **It does not address prompt injection**, which Phase 5's AI features need:
  * see the Known gaps table in the root CLAUDE.md.
@@ -80,5 +90,10 @@ const purify = createDOMPurify(window);
  * what bounds it.
  */
 export function sanitizeBodyHtml(html: string): string {
-  return purify.sanitize(html);
+  // Spread because DOMPurify's `FORBID_TAGS` is a mutable `string[]` and the
+  // shared list is `as const`. One copy per call is the cheap half of a cost
+  // this function already pays in full — see BODY_HTML_MAX_LENGTH.
+  return purify.sanitize(html, {
+    FORBID_TAGS: [...FORBIDDEN_BODY_HTML_TAGS],
+  });
 }

@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { FORBIDDEN_BODY_HTML_TAGS } from "../../../../../core/sanitize-html.ts";
 import type { TicketDetail } from "../api/get-ticket";
 
 /**
@@ -22,16 +23,31 @@ import type { TicketDetail } from "../api/get-ticket";
  * database by some path this pass cannot see — a backfill, a future importer, a
  * migration run by hand.
  *
- * **Same options as the server, which means none.** Passing
- * `USE_PROFILES: { html: true }` here would make this pass stricter than the
- * one that wrote the column, so the page would silently show less than the
- * column holds and nobody would know which pass dropped what.
+ * **Same options as the server, and since 2026-11-22 that is a shared list
+ * rather than a shared absence.** Both passes forbid `FORBIDDEN_BODY_HTML_TAGS`
+ * from `core/sanitize-html.ts` and add nothing else. The two must match, and
+ * not symmetrically: a render pass *stricter* than the write pass shows less
+ * than the column holds with nothing saying which pass dropped what, while a
+ * render pass *looser* than it is the only thing in front of a row that reached
+ * the database some other way. Passing `USE_PROFILES: { html: true }` here is
+ * the first mistake; dropping the `FORBID_TAGS` line is the second.
  *
  * Note what the defaults already dropped upstream: `<style>` blocks and
  * `<head>` do not survive them, so a mail's own stylesheet is long gone and
  * this renders with the page's typography. That is a styling decision left
  * open, not a sanitiser setting to loosen.
  *
+ * **The wrapper's `contain` is the other half of the same finding**, and it is
+ * CSS rather than sanitising because the thing it stops is legitimate in an
+ * email. `style="position:fixed;inset:0;z-index:99999"` survives both passes —
+ * it runs no code — and without containment it lifts a stranger's markup out of
+ * this card and paints it over the whole window, taking the NavBar and the
+ * "From" line with it, so nothing on screen says the words came from an email.
+ * Paint containment makes this element the containing block for fixed and
+ * absolutely positioned descendants, so the worst a body can now do is fill its
+ * own card. `overflow-hidden` comes with it because containment clips rather
+ * than scrolls. **Verified in a real browser, not in jsdom** — jsdom does no
+ * layout, so no test in this file can see it.
  */
 export default function TicketBody({
   ticket,
@@ -50,8 +66,11 @@ export default function TicketBody({
 
   return (
     <div
+      className="overflow-hidden [contain:layout_paint]"
       dangerouslySetInnerHTML={{
-        __html: DOMPurify.sanitize(ticket.bodyHtmlSanitized),
+        __html: DOMPurify.sanitize(ticket.bodyHtmlSanitized, {
+          FORBID_TAGS: [...FORBIDDEN_BODY_HTML_TAGS],
+        }),
       }}
     />
   );
