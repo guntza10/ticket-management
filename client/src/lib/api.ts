@@ -111,6 +111,16 @@ const MAX_RETRIES = 3;
  * `/users` and `/tickets` have carried this default since they were written —
  * nothing reaching them could 4xx without something else already being wrong.
  *
+ * **A spec depends on this and cannot say so itself:**
+ * `e2e/ticket-detail.spec.ts`, *"says a ticket id that names no ticket is not
+ * found"*, opens `/tickets/2000000000` and waits for the message. Without this
+ * predicate the four requests above take ~7 seconds to produce it and
+ * Playwright's assertion times out at 5 — measured 2026-11-22 while splitting
+ * this work into commits, which is the only reason it was noticed. The failure
+ * is a locator timeout, so it reads as a broken spec and points nowhere near
+ * here; written down because somebody weighing this function as a small
+ * optimisation would have no other way to learn what it holds up.
+ *
  * A failure carrying **no response at all** falls through to the count, which
  * keeps the useful half of the default: a dropped connection, and the
  * `CanceledError` an aborted request rejects with. For a cancelled request this
