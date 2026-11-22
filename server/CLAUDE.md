@@ -438,7 +438,8 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
     produced zero outbound requests.
   - **The defaults are used as they come**, no hand-written `ALLOWED_TAGS`. The library's
     allow-list has been attacked for a decade; a narrower list invented here would be one
-    this project has no evidence for and would have to maintain. Four specs hold both
+    this project has no evidence for and would have to maintain.
+    Four specs hold both
     directions: a `<script>`, an `onerror` and a `javascript:` URL are gone from the
     derived column while the raw one keeps them, and ordinary markup (`<b>`, a real
     `href`) survives — that last one is what fails if somebody "hardens" it into
@@ -469,10 +470,11 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
     rendered nowhere, and "public" reads as an invitation to reuse it for an answer it was
     not written for.
   - **The rule that only the derived column may be read is a convention, not an
-    enforcement**, and the module's comment claimed otherwise until it was measured. The
-    one check that exists is `e2e/tickets-api.spec.ts` asserting no row of
-    `GET /api/tickets` carries `bodyHtml`; a `GET /api/tickets/:id` that selected it would
-    pass every gate. Worth a spec the day that endpoint exists.
+    enforcement**, and the module's comment claimed otherwise until it was measured. What
+    refuses a slip is one key-set spec per answer shape, and the detail route got its own
+    on 2026-11-22 (`tickets-api-detail.spec.ts`, which asserts the sorted key set *and*
+    has a test named for the column). The convention is still the only thing covering a
+    shape nobody has written a spec for.
   - **Rows written before this hold `null`** in the derived column and no backfill was
     written: the dev database is disposable (`db:reseed:tickets`) and the test database
     truncates per run. A real deployment needs one.
@@ -509,13 +511,28 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   wrong are not symmetric — too narrow fails `tsc` on the client immediately, too wide
   ships a column to every browser with nothing ever complaining. `bodyHtml` is stored
   unsanitised (Known gaps, root `CLAUDE.md`), so one fewer consumer is strictly better.
-- **Neither ticket constant is exported, and they are not shared.** Each lives in the
-  route file that is its only reader. `e2e/tickets-api.spec.ts` hand-writes the field
-  array it asserts, which is what makes reusing the wrong constant go red — a spec that
-  imported the value under test could not notice the server reading the wrong one.
-  **Move both into `src/tickets/ticket-fields.ts` the day `GET /api/tickets/:id` wants
-  the full shape** — a genuine second
-  reader across files is the trigger, not a line count.
+- **All three ticket allow-lists live in `src/tickets/ticket-fields.ts`** since
+  2026-11-22, when `GET /api/tickets/:id` arrived — and **the trigger this bullet
+  registered in advance turned out to name the wrong rule.** It said to move them on
+  "a genuine second reader across files", and that has still not happened:
+  `TICKET_LIST_FIELDS` and `TICKET_DETAIL_FIELDS` are imported only by
+  `tickets.routes.ts`, `WEBHOOK_ANSWER_FIELDS` only by `inbound-email.routes.ts`, so
+  every constant has exactly one importer and by that rule each one belongs in the
+  file that reads it. Recorded rather than quietly reworded, because a pre-registered
+  trigger that names the wrong rule is worth more as evidence than as a tidy line.
+  **What actually earns the file is weaker, and is the real reason:** the three are
+  *compared*. They differ by exactly the column that may not travel (`bodyHtml`), which
+  is legible only side by side, and one file answers "which columns may leave this
+  server" without reading three routers. That is legibility, not enforcement — a wrong
+  field here passes `tsc`, oxlint and Prisma alike.
+  **No spec imports any of them**, which is unchanged and is the half that can refuse a
+  mistake: `e2e/support/tickets.ts` hand-writes the field array its specs assert, so
+  reading the wrong constant goes red — a spec importing the value under test could not
+  notice the server reading the wrong one. **All three shapes now have one**:
+  `tickets-api.spec.ts` for the list, `webhook-inbound-email.spec.ts` for the webhook,
+  and `tickets-api-detail.spec.ts` for the detail since 2026-11-22. A *fourth* shape
+  added here inherits none of that — it has nothing in front of it until somebody writes
+  its own array.
 - **`?sortBy=` and `?sortOrder=` are the app's first query parameters** (2026-11-13),
   joined by `?search=`, `?status=` and `?category=` on 2026-11-19 — see
   **Tickets (filtering)** below — and by `?page=` on 2026-11-21, see
@@ -686,19 +703,64 @@ than a silent page 1.
   second is a constant both sides import, so repeating them would be two more fields that
   could disagree with the request.
 
+## Tickets (the detail)
+
+`GET /api/tickets/:id` (2026-11-22) — **the app's first route with a path parameter**,
+and the first reader anywhere of `bodyHtmlSanitized`. Behind the same
+`router.use(requireAuth)` as the list and for the same reason: working tickets is what
+an agent is for.
+
+- **No per-row authorization, and that is a decision rather than an omission.** Every
+  signed-in agent may read every ticket by id, because a complex ticket goes into a
+  shared pool any agent can pick up (`_resources/project/requirements.md` §2) — there is
+  no "whose ticket is this?" to ask yet. The root `CLAUDE.md` names this route as where
+  IDOR would land, and `tickets-api-detail.spec.ts` pins the current answer with a test
+  called *"lets an agent read a ticket that is not theirs"*, so the day a ticket belongs
+  to one agent that test is what has to change rather than something that quietly goes
+  on passing for a new reason.
+- **`TICKET_DETAIL_FIELDS` is the third answer shape**, wider than the list by `body`,
+  `bodyHtmlSanitized` and `assignedTo` — a page has room for the customer's message and
+  a table does not. `assignedTo` is a relation hop (`{ id, name }`), the first nested
+  `select` in this server, because the page prints a name. **`bodyHtml` is absent and
+  that is the point of the whole feature**; the key-set spec is what enforces it.
+- **The param schema is `z.coerce.number().int().min(1).max(POSTGRES_INT4_MAX)`**, and
+  the `.max()` is the part that is not obvious. `Ticket.id` is a Prisma `Int` → Postgres
+  `int4`, so the column's real ceiling is 2147483647, while zod's `.int()` is a
+  *safe*-integer check that runs to 9007199254740991. Everything in that gap parsed,
+  reached `findUnique` and threw: measured 2026-11-22, `GET /api/tickets/2147483648`
+  answered **`500 internal_error`** where this route promises 400 or 404, and logged a
+  Prisma error per request. Found by `security-reviewer`; the spec had been using
+  `99999999999999999999`, which the safe-integer check catches, so the hole sat exactly
+  between the two bounds any test named. **The lesson outlives this route: a schema
+  bound that is not the column's bound is a 500 waiting in the gap between them.**
+- **The schema is not in `core/`**, unlike `ticketListQuerySchema` beside it: the client
+  sends the URL segment exactly as it was spelled and validates nothing, so there is a
+  reader on one side only — which is that folder's own test for belonging in it.
+- **A `null` check rather than `catch (P2025)`, which looks like it breaks the house
+  rule and does not.** That rule is about *writes*: `update` and `delete` throw when
+  their `where` matches nothing, so a read before them cannot close the gap between the
+  read and the write. `findUnique` has no such gap — it answers `null` and throws
+  nothing, so there is no error to catch.
+- **The guard runs before the parse**, because it is on the router: a signed-out caller
+  sending a nonsense id gets `401`, not `400`, and so learns nothing about which ids are
+  well-formed. Its own spec says so.
+
 ## Error handling
 
 - **Every error answers `{ error: "<snake_case_code>" }`.** In use: `unauthenticated`
   (401), `invalid_webhook_secret` (401), `forbidden` (403), `admin_not_deletable` (403),
-  `invalid_body` (400), `invalid_query` (400), `user_not_found` (404), `email_taken` (409),
+  `invalid_body` (400), `invalid_query` (400), `invalid_params` (400),
+  `user_not_found` (404), `ticket_not_found` (404), `email_taken` (409),
   `internal_error` (500).
-  `invalid_body` and `invalid_query` are both 400 and both come from a failed
-  `safeParse`; they differ in *where* the caller has to look — a JSON body or the query
-  string. `GET /api/tickets` was the only route answering the second one until
-  2026-11-21; `GET /api/users` joined it with `?page=`, which is the first query
-  parameter the roster has ever taken. Both parse through the same
-  `pageQuerySchema`, which is why one shape of mistake has one shape of answer across
-  both lists.
+  `invalid_body`, `invalid_query` and `invalid_params` are all 400 and all come from a
+  failed `safeParse`; they differ in *where* the caller has to look — a JSON body, the
+  query string, or the path itself. `invalid_params` arrived 2026-11-22 with
+  `GET /api/tickets/:id`, the app's first route with a path parameter, and is the third
+  place that list has had to name.
+  `invalid_query` has two routes answering it: `GET /api/tickets` was alone until
+  2026-11-21, when `GET /api/users` joined it with `?page=`, the first query parameter
+  the roster has ever taken. Both parse through the same `pageQuerySchema`, which is why
+  one shape of mistake has one shape of answer across both lists.
   Two codes share 401 as well: `unauthenticated` means no session was presented,
   `invalid_webhook_secret` means no session was *looked for* — a client should be able to
   tell which door turned it away.
@@ -763,10 +825,14 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
   `prisma/seed.ts`), `update-user.ts` (the profile/password write behind `PATCH`)
   and `delete-user.ts` (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
-  request schema, duplicate guard and field allow-list, all in one file),
-  `tickets.routes.ts` (`GET /api/tickets` and its own narrower allow-list) and
-  `sanitize-body-html.ts` (the one reader of the raw `bodyHtml`) — see
-  **Module layout** for why the routers are separate files
+  its request schema and the duplicate guard), `tickets.routes.ts`
+  (`GET /api/tickets` and `GET /api/tickets/:id`, with the sort map, the search
+  filter and the id param schema), `ticket-fields.ts` (all three answer-shape
+  allow-lists, together so the one column that may not travel is legible beside
+  the two answers that leave it out) and `sanitize-body-html.ts` (what derives
+  `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
+  that column's only reader) — see **Module layout** for why the routers are
+  separate files
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret
   guard for the one caller that is not a person

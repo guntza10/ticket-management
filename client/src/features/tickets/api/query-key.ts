@@ -16,12 +16,12 @@ import type { TicketListQuery } from "../../../../../core/schemas/tickets.ts";
  * sort and, later, every detail — React Query matches a key by prefix, which its
  * docs spell out (`["todos"]` invalidates `["todos", { page: 1 }]` too).
  *
- * **The `"list"` segment earns its place the day `detail` arrives.** Without it
- * a list key and a detail key are both two elements long —
- * `["tickets", { sortBy }]` against `["tickets", 17]` — which still hash apart
- * but leave no way to invalidate only the lists, and nothing readable in
- * devtools. It is written in now because adding it later changes every cache
- * key in flight.
+ * **The `"list"` segment earned its place on 2026-11-22, when `detail` arrived.**
+ * Without it the two keys would both be two elements long —
+ * `["tickets", { sortBy }]` against `["tickets", "427"]` — which still hash
+ * apart but leave no way to invalidate only the lists, and nothing readable in
+ * devtools. It was written in a week early, because adding it later changes
+ * every cache key in flight.
  *
  * The sort is part of the key because the **server** decides the order: each
  * sort is a different answer and therefore a different entry. The query object
@@ -37,9 +37,18 @@ import type { TicketListQuery } from "../../../../../core/schemas/tickets.ts";
  * seeing only the sort mentioned could "simplify" this to
  * `list({ sortBy, sortOrder })`, which `tsc` would accept and which would then
  * serve one cache entry to two different searches.
+ *
+ * **`detail` takes the id as the `string` the URL spelled it**, not a number,
+ * even though `Ticket.id` is an `Int` and `TicketRow.id` is a number. The id
+ * reaching `useTicket` comes out of `useParams`, so a string is what there is;
+ * converting here would put the conversion in two places (the key and the
+ * request path) to buy a canonical key nobody reads. The cost is that
+ * `/tickets/007` and `/tickets/427` are two entries for one ticket, which is a
+ * duplicate fetch and never a wrong answer.
  */
 export const ticketKeys = {
   all: () => ["tickets"] as const,
   list: (query: TicketListQuery) =>
     [...ticketKeys.all(), "list", query] as const,
+  detail: (id: string) => [...ticketKeys.all(), "detail", id] as const,
 };

@@ -61,6 +61,30 @@ test.describe("Route protection — signed out", () => {
     // The assertion that tells the guard from the interceptor.
     expect(ticketRequests).toEqual([]);
   });
+
+  // /tickets/:id is its own <Route> with its own <ProtectedRoute>, so it is
+  // its own thing to forget — wrapping the list says nothing about the detail
+  // page. Watched the same way and for the same reason: the URL alone cannot
+  // tell the guard from the 401 interceptor, and `/api/tickets/7` is a request
+  // an unguarded page would certainly make.
+  test("redirects a signed-out visitor from a ticket's page to /login", async ({
+    page,
+  }) => {
+    const ticketRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/api/tickets")) {
+        ticketRequests.push(request.url());
+      }
+    });
+
+    // The id need not exist: a guarded route refuses before anything looks it
+    // up, which is itself part of the claim.
+    await page.goto("/tickets/7");
+
+    await expect(page).toHaveURL("/login");
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    expect(ticketRequests).toEqual([]);
+  });
 });
 
 test.describe("Route protection — signed in", () => {

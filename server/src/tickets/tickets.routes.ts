@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import prisma from "../db.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 import { requireAuth } from "../require-auth.ts";
@@ -7,9 +8,13 @@ import {
   type TicketSortField,
 } from "../../../core/schemas/tickets.ts";
 import { PAGE_SIZE } from "../../../core/schemas/pagination.ts";
+import {
+  TICKET_DETAIL_FIELDS,
+  TICKET_LIST_FIELDS,
+} from "./ticket-fields.ts";
 
-// Mounted at /api/tickets by index.ts, so the one path below is relative to
-// that. A second router file in src/tickets/ rather than a second route inside
+// Mounted at /api/tickets by index.ts, so the two paths below are relative to
+// that — "/" is the list and "/:id" is one ticket. A second router file in src/tickets/ rather than a second route inside
 // inbound-email.routes.ts: same resource, but a different URL and a different
 // question at the door — "is there a session?" here, "do you know the shared
 // secret?" there. One `router.use` cannot ask both, and a file holding two
@@ -27,55 +32,6 @@ const router = Router();
 // requireAdmin is deliberately not imported here, so nobody can add it by
 // accepting an autocomplete suggestion.
 router.use(requireAuth);
-
-// The list's own allow-list, narrower than WEBHOOK_ANSWER_FIELDS in
-// inbound-email.routes.ts, and the narrowing is the point rather than an
-// oversight. Two things decide what belongs here:
-//
-//   1. A field earns its place by having a *reader*, not by having a column.
-//      `id` is drawn nowhere and stays, because the row's React key reads it
-//      and the detail page's link will. `assignedToId` has no reader at all
-//      today — the table shows no Assigned column, since nothing can assign.
-//   2. The costs of guessing wrong are not symmetric. Too narrow and `tsc`
-//      fails on the client the moment something reads a field that is not
-//      there. Too wide and nothing complains, ever — the field just travels to
-//      every browser, and once shipped it is a contract someone may depend on.
-//
-// `body` and `bodyHtml` fail (1) and would be expensive under (2): a list
-// renders neither, and `bodyHtml` is stored unsanitised (see the Known gaps
-// table in the root CLAUDE.md). One fewer consumer of that column is strictly
-// better than one more. `updatedAt` and `subjectNormalized` stay out too, which
-// is also what gives the spec's sorted-key-set assertion teeth.
-//
-// NOT shared with the webhook's constant, and that does not contradict the
-// "one exported constant every verb imports" rule for PUBLIC_USER_FIELDS: that
-// rule exists to stop hand-kept copies of *the same* list from drifting, and
-// all four /api/users verbs answer the same shape. A list and a detail answer
-// different shapes on purpose, so one constant would be the bug. Each lives in
-// the file that is its only reader. Move both into src/tickets/ticket-fields.ts
-// the day GET /api/tickets/:id
-// wants the full shape — that is a genuine second reader across files, and it
-// is the trigger, not a line count.
-//
-// Not exported: e2e/tickets-api.spec.ts hand-writes the field list it asserts,
-// because a spec that read the value under test could never notice the server
-// reading the wrong one.
-//
-// Two other lists have to stay a subset of this one, and nothing enforces
-// either: TICKET_SORT_FIELDS in core/schemas/tickets.ts, and the columns
-// searchFilter below matches on. Order rows by, or search in, a column this
-// select refuses to return and the column leaks anyway — which rows come back
-// tells the caller what the hidden value holds. **Narrowing this list is the
-// move that breaks that**, so check both before removing a field.
-const TICKET_LIST_FIELDS = {
-  id: true,
-  subject: true,
-  status: true,
-  category: true,
-  senderName: true,
-  senderEmail: true,
-  createdAt: true,
-};
 
 // One entry per sortable column, rather than the shorter `{ [sortBy]: order }`.
 // A computed key type-checks against anything, so a field added to
@@ -128,8 +84,8 @@ function escapeLike(value: string) {
 }
 
 // Which columns a search term is matched against: the subject, and both halves
-// of who wrote in. Every one of them is in TICKET_LIST_FIELDS above, and that
-// is a rule rather than a coincidence — filtering on a column the answer
+// of who wrote in. Every one of them is in TICKET_LIST_FIELDS (now in
+// ./ticket-fields.ts), and that is a rule rather than a coincidence — filtering on a column the answer
 // refuses to return leaks it, because the set of rows that match tells you what
 // the hidden value contains. Check that list before adding a field here.
 //
@@ -237,6 +193,78 @@ router.get("/", async (req, res) => {
   // buttons at the last page — and an empty list with an honest total is what
   // lets the UI say so instead of pretending the request was wrong.
   res.json({ tickets, total });
+});
+
+// The app's first path parameter, and the first thing in this server that has
+// to coerce one. `/api/users/:id` hands `req.params.id` straight to Prisma
+// because `User.id` is a `String @id`, so any string is a legal `where`.
+// `Ticket.id` is an `Int`, so an uncoerced string would reach Prisma as the
+// wrong type and answer 500 to `/api/tickets/abc`.
+//
+// `z.coerce` because Express gives every path parameter as a string — the same
+// reason `pageQuerySchema` needs it. zod 4's `.int()` is a *safe*-integer
+// check, so `1e400` and `Infinity` are refused here rather than becoming a
+// `where` Postgres has to think about, and `.min(1)` refuses `0` and `-1`
+// because the sequence starts at 1.
+//
+// **`.max()` is the column's own ceiling, and without it this route answered
+// 500.** `Ticket.id` is a Prisma `Int`, which is Postgres `int4`, so the real
+// domain stops at 2147483647 — while a *safe* integer runs to 9007199254740991,
+// twenty-two orders of magnitude further. Everything in that gap parsed
+// cleanly, reached `findUnique`, and threw out of Prisma: measured against the
+// running server on 2026-11-22, `GET /api/tickets/2147483648` answered
+// `500 internal_error` where this route's contract promises 400 or 404, and
+// wrote a full Prisma error to the log on every request. Found by
+// `security-reviewer`; the existing spec used `99999999999999999999`, which the
+// safe-integer check catches, so the gap sat exactly between the two bounds no
+// test named.
+//
+// Not in core/: the client sends the segment exactly as the URL spelled it and
+// validates nothing, so this schema has a reader on one side only — which is
+// that folder's own test for belonging in it.
+const POSTGRES_INT4_MAX = 2_147_483_647;
+
+const ticketIdParamSchema = z.object({
+  id: z.coerce.number().int().min(1).max(POSTGRES_INT4_MAX),
+});
+
+// One ticket, for the detail page. Behind the same `router.use(requireAuth)` as
+// the list and for the same reason: working tickets is what an agent is for.
+//
+// **No per-row authorization, and that is a decision rather than an
+// omission.** Every signed-in agent may read every ticket by id, because a
+// complex ticket goes into a shared pool any agent can pick up
+// (`_resources/project/requirements.md` §2) — there is no "whose ticket is
+// this?" to ask yet. The root CLAUDE.md names this route as where IDOR would
+// land; the day a ticket belongs to one agent, this handler is the place that
+// has to start asking.
+//
+// **A `null` check rather than `catch (P2025)`, which looks like it breaks the
+// house rule and does not.** That rule is about *writes*: `update` and `delete`
+// throw `P2025` when their `where` matches nothing, so a read before them
+// cannot close the gap between the read and the write. `findUnique` has no such
+// gap — it answers `null` and throws nothing, so there is no error to catch.
+router.get("/:id", async (req, res) => {
+  const parsed = ticketIdParamSchema.safeParse(req.params);
+  if (!parsed.success) {
+    // A third place a caller may have to look, beside `invalid_body` (the JSON
+    // body) and `invalid_query` (the query string). Reusing either would send
+    // somebody to read the wrong part of their request.
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const ticket = await prisma.ticket.findUnique({
+    where: { id: parsed.data.id },
+    select: TICKET_DETAIL_FIELDS,
+  });
+
+  if (!ticket) {
+    res.status(404).json({ error: "ticket_not_found" });
+    return;
+  }
+
+  res.json({ ticket });
 });
 
 export default router;

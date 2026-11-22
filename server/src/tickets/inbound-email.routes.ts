@@ -3,6 +3,7 @@ import { z } from "zod";
 import prisma from "../db.ts";
 import { sanitizeBodyHtml } from "./sanitize-body-html.ts";
 import { requireWebhookSecret } from "../require-webhook-secret.ts";
+import { WEBHOOK_ANSWER_FIELDS } from "./ticket-fields.ts";
 
 // Mounted at /api/webhooks/inbound-email by index.ts, so the one path below is
 // relative to that. Why a webhook's route lives in src/tickets/, and why the
@@ -10,37 +11,6 @@ import { requireWebhookSecret } from "../require-webhook-secret.ts";
 const router = Router();
 
 router.use(requireWebhookSecret);
-
-// An allow-list, not a convenience: a bare create() returns every column the
-// table happens to have, including whatever the next migration adds. Named for
-// what it is rather than for the model, because `updatedAt` and
-// `subjectNormalized` are deliberately outside it — which is also what gives
-// the specs' key-set assertion teeth.
-//
-// **It was `PUBLIC_TICKET_FIELDS` until 2026-11-21**, and the rename is about
-// one of its members: it selects the raw `bodyHtml`, which the sanitisation
-// work says may be rendered nowhere, and "public" is an invitation to reuse a
-// constant for an answer it was not written for. This one describes *the
-// webhook's* answer and nothing else. `server/CLAUDE.md` still schedules both
-// ticket allow-lists to move into `src/tickets/ticket-fields.ts` the day
-// `GET /api/tickets/:id` wants the full shape.
-//
-// The raw column is in here because the caller already holds those bytes — it
-// posted them a moment ago — and because a spec needs to read it back to prove
-// the original was not sanitised in place. No other answer carries it.
-export const WEBHOOK_ANSWER_FIELDS = {
-  id: true,
-  subject: true,
-  body: true,
-  bodyHtml: true,
-  bodyHtmlSanitized: true,
-  status: true,
-  category: true,
-  senderName: true,
-  senderEmail: true,
-  assignedToId: true,
-  createdAt: true,
-};
 
 // Not in core/. core/ holds what both workspaces must agree on, and the client
 // never validates an inbound email — it does not send one. Only this route

@@ -441,6 +441,13 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   - **A fresh `QueryClient` per test, with `retry: false`.** The app's cache is
     module-scope on purpose; in a test that is a leak, where one test's rows answer the
     next test's query. Retries only delay the failure the test exists to read.
+    **The consequence is that the app's own `retry` rule is rendered by no test**, which
+    is why `shouldRetryRequest` lives in `lib/api.ts` and is tested there as a plain
+    function rather than written inline in `main.tsx`. The rule it states is *a 4xx is an
+    answer, not a failure*: React Query's default retries a refusal the server will
+    repeat, which cost ~7 seconds of skeleton on every 400 and 404 from `/tickets/:id` —
+    the first route in the app that puts a value a person typed into a request path, and
+    so the first that could legitimately 4xx.
   - **Test what E2E cannot stage** — the empty list, the rejected request, the request
     still in flight. The seeded database always has users and the server does not fail on
     request, so those states have no other way to be proven. `ProtectedRoute`'s
@@ -456,16 +463,21 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
 
 ## Structure
 
-- `src/pages/` — route pages (`LoginPage`, `HomePage`, `UsersPage`, `TicketsPage`)
+- `src/pages/` — route pages (`LoginPage`, `HomePage`, `UsersPage`, `TicketsPage`,
+  `TicketDetailPage`)
 - `src/features/<domain>/` — everything that only one domain uses, e.g.
   `features/users/components/` (`CreateUserDialog`, `CreateUserForm`,
   `EditUserDialog`, `EditUserForm`, `DeleteUserDialog`, `UsersTable` plus its own
   `columns.tsx`) and `features/tickets/components/` (`TicketsTable` and
-  `TicketsFilters`, each plus its own `columns.tsx` for the table).
+  `TicketsFilters`, each plus its own `columns.tsx` for the table, and since 2026-11-22
+  `SubjectCell`, `StatusBadge`, `CategoryBadge` and `TicketBody` — the first three
+  because the detail page became a second caller of what `columns.tsx` used to own, the
+  fourth because it holds the rule that only `bodyHtmlSanitized` is ever rendered).
   **Each `columns.tsx` holds that table's TanStack column definitions, the `features` it
   switches on, and whatever label maps only its cells read** — the `Deleted` badge and
-  the edit/delete dialogs for users, the `Badge` variant per status for tickets. The two
-  are deliberately not shared: a column added to the roster says nothing about the ticket
+  the edit/delete dialogs for users. Tickets' `columns.tsx` holds no label map at all
+  since 2026-11-22: each of its cells is now one component, because the detail page
+  renders the same badges. The two are deliberately not shared: a column added to the roster says nothing about the ticket
   list. Tickets has no dialogs at all, because a ticket's only writer is the
   inbound-email webhook.
   - **`features/tickets/labels.ts` is the one thing at a feature's root** (2026-11-19),
@@ -476,8 +488,16 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     them, so neither folder is their home. **Keyed by the union, not built from the
     array**, so a new member fails to compile until somebody writes its words; built with
     `.map()` it would render as `refund_request` and nothing would complain.
-    The `Badge` variant stayed in `columns.tsx` because it is a class, nothing asserts it,
-    and the dropdowns do not draw badges.
+    The `Badge` variant stayed in `columns.tsx` until 2026-11-22 on the reasoning that it
+    is a class, nothing asserts it, and the dropdowns do not draw badges. **The detail
+    page made that false** — it draws the same badge, so the variant map and the label
+    lookup moved together into `StatusBadge.tsx`, and `CategoryBadge.tsx` took the em
+    dash for an unclassified ticket with it so the table and the page cannot disagree
+    about what "nobody has classified this" looks like. `labels.ts` is no longer the only
+    thing at the feature root either: `detail-link.ts` joined it, holding the one shape
+    `SubjectCell`, `TicketsTable` and `TicketDetailPage` must agree on — the path
+    `/tickets/:id` and the `{ from }` state that carries the list's query to the page and
+    back.
   - **`useDebouncedSearch` — refused for now** (2026-11-19), raised by
     `clean-code-reviewer` and it genuinely scores: the draft, the timer, the latest-ref
     and the URL sync are ~25 lines that can each be wrong on their own (Q2), and the
@@ -574,8 +594,18 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   no argument and returned the rows),
   `create-user.ts`, `update-user.ts`, `delete-user.ts`, and `query-key.ts` holding the
   `userKeys` factory all four name. `features/tickets/api/` holds `get-tickets.ts`
-  (`useTickets` + `TicketRow`) and its own `query-key.ts` exporting `ticketKeys`; no
-  mutation files yet, because nothing writes a ticket from the UI.
+  (`useTickets` + `TicketRow`), `get-ticket.ts` (`useTicket` + `TicketDetail`, since
+  2026-11-22) and its own `query-key.ts` exporting `ticketKeys`; no mutation files yet,
+  because nothing writes a ticket from the UI.
+  **`TicketDetail` is written out rather than extended from `TicketRow`**, because the
+  two are separate contracts with separate allow-lists on the server, and `&`-ing them
+  would read as though one endpoint produced both. **It deliberately does not carry
+  `bodyHtml`** — leaving the raw column out of the type is what makes the tempting
+  `bodyHtmlSanitized ?? bodyHtml` fallback impossible to spell rather than merely
+  forbidden, and that fallback would render unsanitised HTML for every row written
+  before 2026-11-21. `useTicket` also skips `placeholderData: keepPreviousData`, unlike
+  `useTickets`: there the previous data is the same list in a new order, here it is a
+  *different ticket*.
   **`get-tickets.ts` imported `TicketStatus` and `TicketCategory` from `core/` on
   2026-11-19 instead of hand-writing them**, the way it had since the feature existed.
   What moved the line was filtering: `?status=`/`?category=` are validated by the shared
@@ -615,10 +645,18 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     because the server decides the order, so each sort is a different answer and a
     different cache entry. The query object goes in as **one element** rather than spread
     into several: object key order does not affect the hash, array item order does.
-  - **The `"list"` segment is there before `detail` exists**, deliberately. Without it a
+  - **The `"list"` segment was there before `detail` existed**, deliberately — and
+    `ticketKeys.detail(id)` arrived on 2026-11-22 to collect on it. Without the segment a
     list key and a detail key are both two elements long — `["tickets", { sortBy }]`
-    against `["tickets", 17]` — which still hash apart but leave no way to invalidate only
-    the lists. Adding it later would change every cache key in flight.
+    against `["tickets", "17"]` — which still hash apart but leave no way to invalidate
+    only the lists, and adding it later would have changed every cache key in flight.
+    Two tests in `api/query-key.test.ts` now hold both directions: invalidating `all()`
+    reaches the detail, and invalidating the list prefix leaves it alone.
+    **`detail` takes the id as the `string` the URL spelled it**, not a number, even
+    though `Ticket.id` is an `Int`: the id comes out of `useParams`, so converting here
+    would put the conversion in two places to buy a canonical key nobody reads. The cost
+    is that `/tickets/007` and `/tickets/427` are two entries for one ticket — a
+    duplicate fetch, never a wrong answer.
   - **`queryOptions()` is deliberately not adopted yet.** It would bundle `queryFn` in
     beside the key, so the two could never be paired wrongly — but today each key and its
     fetcher already sit in one function in one file. **Trigger: the first mutation that
@@ -627,7 +665,11 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   - `useTickets` also sets `placeholderData: keepPreviousData`, which is what makes a sort
     click look like a sort: without it the key changes, React Query has no data for the new
     one, and the table falls back to its skeleton for a round trip.
-- `src/lib/` — `auth-client.ts`, `api.ts` (`API_URL` + the `api` axios instance)
+- `src/lib/` — `auth-client.ts`, `api.ts` (`API_URL`, the `api` axios instance, and
+  the two things decided from *the status our own API answered*: the 401 interceptor and
+  `shouldRetryRequest`, which `main.tsx` hands React Query as its one default override —
+  both read that status through the exported `responseStatus`, which is what says they
+  are one subject rather than two things sharing a file)
 - `src/test/` — test support, not tests: `setup.ts` (jest-dom matchers + per-test
   cleanup) and `axios-error.ts` (`axiosErrorWithStatus`, the rejection shape the app's
   `isAxiosError` branches actually recognise)

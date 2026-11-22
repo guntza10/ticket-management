@@ -5,6 +5,14 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { PAGE_SIZE } from "../../../../../core/schemas/pagination.ts";
 import TicketsTable from "./TicketsTable";
@@ -22,8 +30,11 @@ import type { TicketRow } from "../api/get-tickets";
 // is no row component left to aim a test at; those three cases moved here
 // rather than being dropped.
 //
-// Rendered bare — no QueryClientProvider and no api fake. The table takes
-// everything it needs as props and reaches no module.
+// No QueryClientProvider and no api fake: the table takes everything it needs
+// as props and reaches no server. **It does need a router**, since 2026-11-22 —
+// it reads `location.search` and calls `navigate` to open a ticket, so a bare
+// `render` throws out of `useLocation`. That is the whole cost of the row link
+// on this file; not one existing assertion changed.
 const OPEN_TICKET: TicketRow = {
   id: 1,
   subject: "Cannot reset my password",
@@ -64,6 +75,8 @@ function renderTable(props: {
   sorting?: SortingState;
   pagination?: PaginationState;
   rowCount?: number;
+  /** The list URL the table is mounted at, when a test cares what it carries. */
+  listUrl?: string;
 }) {
   // Typed as the props they stand in for rather than bare vi.fn()s: an untyped
   // mock is assignable to nothing in particular, and `tsc -b` says so.
@@ -71,18 +84,58 @@ function renderTable(props: {
   const onPaginationChange = vi.fn<OnChangeFn<PaginationState>>();
 
   render(
-    <TicketsTable
-      tickets={props.tickets}
-      isPending={props.isPending}
-      sorting={props.sorting ?? NEWEST_FIRST}
-      onSortingChange={onSortingChange}
-      pagination={props.pagination ?? FIRST_PAGE}
-      onPaginationChange={onPaginationChange}
-      rowCount={props.rowCount}
-    />,
+    <MemoryRouter initialEntries={[props.listUrl ?? "/tickets"]}>
+      <Routes>
+        <Route
+          path="/tickets"
+          element={
+            <TicketsTable
+              tickets={props.tickets}
+              isPending={props.isPending}
+              sorting={props.sorting ?? NEWEST_FIRST}
+              onSortingChange={onSortingChange}
+              pagination={props.pagination ?? FIRST_PAGE}
+              onPaginationChange={onPaginationChange}
+              rowCount={props.rowCount}
+            />
+          }
+        />
+        {/* Where a row click is supposed to land. A `<Routes>` table rather
+            than a spy on `useNavigate`, for the reason `ProtectedRoute.test.tsx`
+            gives about redirects: asserting that navigation *happened* cannot
+            tell the right destination from the wrong one, and the state the
+            link carries is only readable from the page that receives it. */}
+        <Route path="/tickets/:id" element={<DetailProbe />} />
+      </Routes>
+    </MemoryRouter>,
   );
 
   return { onSortingChange, onPaginationChange };
+}
+
+/**
+ * Stands in for `TicketDetailPage`: prints which ticket was opened and what
+ * state travelled with it, and offers a way back.
+ *
+ * The Back button is what makes "navigated once, not twice" assertable. A
+ * `<Link>` click and the row handler both firing would push two identical
+ * entries, so one `navigate(-1)` would land on this page again rather than on
+ * the list.
+ */
+function DetailProbe() {
+  const { id } = useParams();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+
+  return (
+    <div>
+      <p>{`opened ticket ${id ?? "none"}`}</p>
+      <p>{`came from ${JSON.stringify(state)}`}</p>
+      <button type="button" onClick={() => void navigate(-1)}>
+        Back
+      </button>
+    </div>
+  );
 }
 
 // getAllByRole returns HTMLElement[], and noUncheckedIndexedAccess makes every
@@ -391,5 +444,73 @@ describe("TicketsTable — the pagination footer", () => {
       screen.getByRole("button", { name: "Previous page" }),
     ).toBeEnabled();
     expect(screen.getByText("Showing 21–25 of 25")).toBeInTheDocument();
+  });
+});
+
+// Opening a ticket, which the table does two ways on purpose: the whole row
+// carries an `onClick` and the subject cell is a real `<Link>`. Both are
+// asserted here, and so is the thing that keeps them from fighting.
+//
+// The destination is read off `DetailProbe` rather than off a spied
+// `useNavigate`, for the reason `ProtectedRoute.test.tsx` gives about
+// redirects: "navigation happened" cannot tell the right destination from the
+// wrong one, and the state a link carries is only readable from the page that
+// receives it.
+describe("TicketsTable — opening a ticket", () => {
+  it("opens the ticket whose row was clicked", () => {
+    renderTable({ tickets: [OPEN_TICKET, CLOSED_TICKET], isPending: false });
+
+    // The second row, not the first: clicking any row and landing on ticket 1
+    // would pass if the handler ignored its row entirely. The status cell
+    // rather than the subject one, because the subject is a link and this test
+    // is about the row — see the last test in this block for the difference.
+    fireEvent.click(screen.getByRole("cell", { name: "Closed" }));
+
+    expect(screen.getByText(`opened ticket ${CLOSED_TICKET.id}`)).toBeVisible();
+  });
+
+  it("hands the detail page the list's own query to come back to", () => {
+    const listUrl = "/tickets?status=open&sortBy=subject&page=2";
+    renderTable({ tickets: [OPEN_TICKET], isPending: false, listUrl });
+
+    fireEvent.click(screen.getByRole("cell", { name: "Open" }));
+
+    // The whole search string, not a parsed copy of it: `detail-link.ts` keeps
+    // it opaque precisely so a filter added later travels with no change here.
+    expect(
+      screen.getByText(
+        `came from ${JSON.stringify({ from: "?status=open&sortBy=subject&page=2" })}`,
+      ),
+    ).toBeVisible();
+  });
+
+  it("makes the subject a real link to the ticket", () => {
+    renderTable({ tickets: [OPEN_TICKET], isPending: false });
+
+    // An `href` is the half a row's onClick cannot have: it is what makes the
+    // subject keyboard-reachable, announced as a link, and openable in a new
+    // tab. A test can see the first of those three.
+    expect(
+      screen.getByRole("link", { name: OPEN_TICKET.subject }),
+    ).toHaveAttribute("href", `/tickets/${OPEN_TICKET.id}`);
+  });
+
+  it("navigates once when the subject link is clicked, not twice", () => {
+    renderTable({ tickets: [OPEN_TICKET], isPending: false });
+
+    fireEvent.click(screen.getByRole("link", { name: OPEN_TICKET.subject }));
+    expect(screen.getByText(`opened ticket ${OPEN_TICKET.id}`)).toBeVisible();
+
+    // The assertion that matters. A click on the link navigates *and* bubbles
+    // to the row, so without the `closest("a,button")` guard the row handler
+    // pushes a second, identical history entry — and one press of Back lands
+    // on the detail page again instead of on the list. That is a bug nothing
+    // else here can see: every other assertion in this block passes either way.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(screen.getByRole("table")).toBeVisible();
+    expect(
+      screen.queryByText(`opened ticket ${OPEN_TICKET.id}`),
+    ).not.toBeInTheDocument();
   });
 });

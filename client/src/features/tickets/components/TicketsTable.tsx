@@ -6,6 +6,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import { useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/components/ui/table";
 import TablePagination from "@/components/TablePagination";
 import { ticketColumns, ticketTableFeatures } from "./columns";
+import { ticketDetailLink } from "../detail-link";
 import type { TicketRow } from "../api/get-tickets";
 
 // What a header announces to a screen reader. `aria-sort` has its own
@@ -93,6 +95,19 @@ export default function TicketsTable({
   // the footer is held back by.
   rowCount: number | undefined;
 }) {
+  // The row's click target, and the list's query to hand the detail page.
+  //
+  // **No new prop, which is worth saying because `client/CLAUDE.md` predicted
+  // one.** It named "the next prop either table gains — row selection and the
+  // detail page's row link are both on the way" as the trigger for moving
+  // `useTicketListQuery` into this component and un-threading the seven props
+  // the page forwards. The row link turned out to need neither a prop nor the
+  // list query: it needs the *URL*, which is a hook call away from anywhere.
+  // So the trigger has not fired, the prop clump is exactly as it was, and
+  // row selection is still the thing that would fire it.
+  const navigate = useNavigate();
+  const { search } = useLocation();
+
   const table = useTable({
     features: ticketTableFeatures,
     columns: ticketColumns,
@@ -213,15 +228,43 @@ export default function TicketsTable({
           {/* Rendered in the order the server sent. The row model is the core one
               — no sorted row model and no paginated row model exist on this
               table at all. */}
-          {table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id}>
-              {row.getAllCells().map((cell) => (
-                <TableCell key={cell.id}>
-                  <table.FlexRender cell={cell} />
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
+          {table.getRowModel().rows.map((row) => {
+            const { to, state } = ticketDetailLink(row.original.id, search);
+            return (
+              // Clicking anywhere on the row opens the ticket. The subject cell
+              // is *also* a real `<Link>` (see `columns.tsx`), and the two
+              // divide the work: this makes the whole row a target, the link is
+              // what keyboard users reach, what a screen reader announces, and
+              // what ctrl-click can open in a new tab. A row cannot be either
+              // of those — `tabIndex`/`role="link"` would announce a link that
+              // ctrl-click still could not open.
+              <TableRow
+                key={row.id}
+                className="cursor-pointer"
+                onClick={(event) => {
+                  // A click that landed on a control inside the row belongs to
+                  // that control. Without this the subject link navigates and
+                  // then this handler pushes a second, identical history entry,
+                  // so Back would need two presses. It also covers the buttons
+                  // a row will grow (assign, resolve) rather than only the one
+                  // link that exists today.
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest("a,button")
+                  ) {
+                    return;
+                  }
+                  navigate(to, { state });
+                }}
+              >
+                {row.getAllCells().map((cell) => (
+                  <TableCell key={cell.id}>
+                    <table.FlexRender cell={cell} />
+                  </TableCell>
+                ))}
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
       {/* Only once there is an answer to count. While the first page is in

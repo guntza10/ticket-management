@@ -1,5 +1,6 @@
+import { AxiosError } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { api, shouldRetryRequest } from "@/lib/api";
 import { axiosErrorWithStatus } from "@/test/axios-error";
 
 // The interceptor is the one piece of the signed-out story Better Auth cannot
@@ -68,5 +69,50 @@ describe("the api instance", () => {
     await expect(api.get("/api/users")).rejects.toThrow();
 
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+// The other half of this module, and it is a plain function rather than an
+// interceptor: `main.tsx` hands it to React Query as the `retry` option. It is
+// tested here rather than through a rendered page because every component test
+// builds its own QueryClient with `retry: false` — the app's own client is the
+// one thing no test renders.
+//
+// The `failureCount` React Query passes starts at 0 for the first retry
+// decision, which is why the 4xx cases ask at 0: the question is whether to
+// retry *at all*, not whether a cap has been reached.
+describe("shouldRetryRequest", () => {
+  it("does not retry a request the server refused", () => {
+    // Both reachable from /tickets/:id, which is the route that found this:
+    // 400 for an id the server cannot parse, 404 for one it parsed and found
+    // no row for. The server gives the same answer to the same request every
+    // time, so three more attempts buy ~7 seconds of skeleton and nothing else.
+    expect(shouldRetryRequest(0, axiosErrorWithStatus(400))).toBe(false);
+    expect(shouldRetryRequest(0, axiosErrorWithStatus(404))).toBe(false);
+  });
+
+  it("does not retry a 403 either, though the page keeps it", () => {
+    // Worth its own case because 403 is the one 4xx the app deliberately hands
+    // back untouched (see the interceptor above). "Show it to the caller" and
+    // "ask again three times" are different decisions, and this is the second.
+    expect(shouldRetryRequest(0, axiosErrorWithStatus(403))).toBe(false);
+  });
+
+  it("retries a server error up to three times and then stops", () => {
+    // A 500 is the case the default exists for: the next attempt can genuinely
+    // succeed. Asserted at the boundary on both sides rather than at one point,
+    // so lowering or raising MAX_RETRIES turns this red.
+    expect(shouldRetryRequest(0, axiosErrorWithStatus(500))).toBe(true);
+    expect(shouldRetryRequest(2, axiosErrorWithStatus(500))).toBe(true);
+    expect(shouldRetryRequest(3, axiosErrorWithStatus(500))).toBe(false);
+  });
+
+  it("retries a failure that never carried a response", () => {
+    // A dropped connection and the CanceledError an aborted request rejects
+    // with both arrive with no `.response` at all, which is why the predicate
+    // reads that rather than `.status`. A non-axios rejection reaches the same
+    // branch by the other short-circuit.
+    expect(shouldRetryRequest(0, new AxiosError("Network Error"))).toBe(true);
+    expect(shouldRetryRequest(0, new Error("boom"))).toBe(true);
   });
 });

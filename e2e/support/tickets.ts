@@ -10,8 +10,14 @@ export const TICKETS_URL = `${API_URL}/api/tickets`;
 /**
  * Exactly the fields `GET /api/tickets` selects, hand-written and sorted — not
  * `Object.keys(TICKET_LIST_FIELDS)`, because a spec that read the value under
- * test could never notice the server reading the wrong one. That constant is
- * not exported for the same reason.
+ * test could never notice the server reading the wrong one.
+ *
+ * **That last sentence used to end "— that constant is not exported for the
+ * same reason", and it stopped being true on 2026-11-22**, when the three
+ * ticket allow-lists moved into `server/src/tickets/ticket-fields.ts` and all
+ * three were exported so one file could hold them. Nothing imports
+ * `TICKET_LIST_FIELDS` outside the server, and nothing here may: the reason
+ * this array is written by hand never depended on the constant being private.
  *
  * What is *absent* here is the point. `body` and `bodyHtml` are in the
  * webhook's answer (`ALLOWED_TICKET_FIELDS` in support/inbound-email.ts) and
@@ -29,6 +35,46 @@ export const ALLOWED_TICKET_LIST_FIELDS = [
   "status",
   "subject",
 ];
+
+/**
+ * Exactly the fields `GET /api/tickets/:id` selects, hand-written and sorted,
+ * for the same reason as the array above.
+ *
+ * **The absences are the whole point, and they are not the list's absences.**
+ * `body` and `bodyHtmlSanitized` are *here* and not in the list, because one
+ * ticket has room for the customer's message and a table does not. What must
+ * never appear is **`bodyHtml`**: the raw column the webhook stored, which
+ * `server/src/tickets/sanitize-body-html.ts` says may be read by nothing. That
+ * module had warned in advance that a detail route selecting the raw column
+ * would pass every gate there was; this array is what closed it.
+ *
+ * (An earlier version of this comment put that warning in quotation marks as
+ * though copied from the module. It was a paraphrase, and the sentence it
+ * quoted existed in no file — checked at `bdbb2d0` and at HEAD. Flagged by the
+ * Standards reviewer on 2026-11-22, and worth recording in a repo whose rules
+ * turn on exact quoted claims.)
+ *
+ * `assignedTo` is the relation rather than the scalar `assignedToId`, so the
+ * answer carries a name somebody can read. `subjectNormalized` and `updatedAt`
+ * are out, as everywhere.
+ */
+export const ALLOWED_TICKET_DETAIL_FIELDS = [
+  "assignedTo",
+  "body",
+  "bodyHtmlSanitized",
+  "category",
+  "createdAt",
+  "id",
+  "senderEmail",
+  "senderName",
+  "status",
+  "subject",
+];
+
+/** One ticket, by id. The status is the caller's to assert. */
+export function readTicket(request: APIRequestContext, id: string | number) {
+  return request.get(`${TICKETS_URL}/${id}`);
+}
 
 /** One page of the list, exactly as the endpoint answers it. */
 export async function readTicketPage(

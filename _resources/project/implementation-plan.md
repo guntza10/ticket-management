@@ -62,7 +62,7 @@ unfinished half named on the line itself
       `?status=` + `?category=` over the same schema, plus **`?search=`** which the
       step did not ask for — a search over `subject`, `senderName` and `senderEmail`,
       case-insensitive, with LIKE wildcards escaped. All three AND together
-- [ ] Implement get ticket API endpoint
+- [x] Implement get ticket API endpoint
 - [ ] Implement update ticket API endpoint (change status, assign agent)
 - [x] Create ticket list page — a table at `/tickets`, newest first, no controls
 - [x] Add the filtering and sorting UI — **sorting done**: every column header on
@@ -72,7 +72,7 @@ unfinished half named on the line itself
       `TicketsFilters` above the table — a 300ms-debounced search box and one dropdown
       per enum — in the same URL, so every filter is shareable, refresh-proof and
       undoable with the back button
-- [ ] Create ticket detail page
+- [x] Create ticket detail page
 
 > **[ours]** This note used to say the create-ticket step would use a manual form as a
 > stand-in for email until Phase 6. **That was our guess and it was wrong** — corrected

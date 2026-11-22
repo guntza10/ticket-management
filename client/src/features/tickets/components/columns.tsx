@@ -4,10 +4,10 @@ import {
   rowSortingFeature,
   tableFeatures,
 } from "@tanstack/react-table";
-import { Badge } from "@/components/ui/badge";
-import type { TicketStatus } from "../../../../../core/schemas/tickets.ts";
 import type { TicketRow } from "../api/get-tickets";
-import { categoryLabel, statusLabel } from "../labels";
+import CategoryBadge from "./CategoryBadge";
+import StatusBadge from "./StatusBadge";
+import SubjectCell from "./SubjectCell";
 
 /**
  * Which parts of TanStack Table this table switches on. v9 drops whatever is
@@ -57,21 +57,6 @@ export const ticketTableFeatures = tableFeatures({
 
 const columnHelper = createColumnHelper<typeof ticketTableFeatures, TicketRow>();
 
-// Keyed by the union rather than built from the value, so a status added to
-// core's TICKET_STATUSES fails to compile here until it is given a variant.
-// Nothing asserts a variant — it is a class — which is exactly why it stays
-// here while the two label maps moved to ../labels.ts on 2026-11-19: the words
-// are read by the filter dropdowns too, the colour is this table's business
-// alone.
-const statusVariant: Record<
-  TicketStatus,
-  "default" | "secondary" | "outline"
-> = {
-  open: "default",
-  resolved: "secondary",
-  closed: "outline",
-};
-
 /**
  * One entry per column: what it is called, and how one ticket's value for it is
  * drawn. TicketsTable renders the header and the cells from this array and owns
@@ -94,9 +79,7 @@ export const ticketColumns = columnHelper.columns([
     meta: { skeletonWidth: "w-56" },
     header: "Subject",
     sortDescFirst: false,
-    cell: ({ row }) => (
-      <span className="font-medium">{row.original.subject}</span>
-    ),
+    cell: ({ row }) => <SubjectCell ticket={row.original} />,
   }),
   // Two fields in one cell, and only the name is sortable — `senderEmail` is
   // not in TICKET_SORT_FIELDS, so this column sorts by what is printed on the
@@ -118,25 +101,17 @@ export const ticketColumns = columnHelper.columns([
     meta: { skeletonWidth: "w-16" },
     header: "Status",
     sortDescFirst: false,
-    cell: ({ row }) => (
-      <Badge variant={statusVariant[row.original.status]}>
-        {statusLabel[row.original.status]}
-      </Badge>
-    ),
+    cell: ({ row }) => <StatusBadge status={row.original.status} />,
   }),
-  // An em dash, not an empty cell: nobody has classified this ticket yet, and a
-  // blank reads as a column that failed to render. The server sorts these to
-  // the bottom whichever direction is asked for.
+  // The em dash for an unclassified ticket lives in `CategoryBadge` since
+  // 2026-11-22, so this cell and the detail page cannot disagree about what
+  // "nobody has classified this" looks like. The server sorts those rows to the
+  // bottom whichever direction is asked for.
   columnHelper.accessor("category", {
     meta: { skeletonWidth: "w-28" },
     header: "Category",
     sortDescFirst: false,
-    cell: ({ row }) =>
-      row.original.category === null ? (
-        "—"
-      ) : (
-        <Badge variant="secondary">{categoryLabel[row.original.category]}</Badge>
-      ),
+    cell: ({ row }) => <CategoryBadge category={row.original.category} />,
   }),
   columnHelper.accessor("createdAt", {
     meta: { skeletonWidth: "w-20" },

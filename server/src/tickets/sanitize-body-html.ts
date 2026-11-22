@@ -45,20 +45,32 @@ const purify = createDOMPurify(window);
  * reader (this function)" and that forgetting to sanitise "stops being a
  * mistake that is available". Measured: this function never reads the column —
  * it is handed the string before the row exists — and the only reader is
- * `WEBHOOK_ANSWER_FIELDS`, which selects it deliberately. The one check that
- * exists is `e2e/tickets-api.spec.ts`, which asserts no row of
- * `GET /api/tickets` carries `bodyHtml`; a `GET /api/tickets/:id` written next
- * week could select it with nothing going red.
+ * `WEBHOOK_ANSWER_FIELDS`, which selects it deliberately.
  *
- * **DOMPurify's defaults are used as they come.** They drop `<script>`,
- * event-handler attributes and `javascript:` URLs while keeping tables, lists,
- * links, images and inline `style` attributes. `<style>` blocks and `<head>` do
- * **not** survive them (measured), so a mail's own stylesheet is gone by the
- * time anything reads this column — that is a typography problem for the page
- * that renders it, not a sanitiser setting to loosen. A hand-written
- * `ALLOWED_TAGS` here would be a narrower list this project has no evidence for
- * and would then have to maintain, against a library allow-list that has been
- * attacked for a decade.
+ * The checks that exist are key-set assertions in the suite, one per answer
+ * shape: `e2e/tickets-api.spec.ts` asserts no row of `GET /api/tickets` carries
+ * `bodyHtml`, `e2e/webhook-inbound-email.spec.ts` asserts the webhook's answer
+ * does, and since 2026-11-22 `e2e/tickets-api-detail.spec.ts` asserts
+ * `GET /api/tickets/:id` does not — the whole sorted key set plus a test of its
+ * own named for the column. Each compares against a hand-written array in
+ * `e2e/support/`, never `Object.keys` of the constant under test.
+ *
+ * **This paragraph has now been wrong in both directions, which is the useful
+ * part of it.** It first claimed a guard that did not exist; it was corrected to
+ * say the detail route had no spec, and that correction outlived its own truth
+ * by hours. What is still uncovered is narrower than either version: **an answer
+ * shape added to `./ticket-fields.ts` from here on has nothing standing in front
+ * of it** until somebody writes its own key-set array and asserts against it.
+ * The three that exist are not a rule the fourth inherits.
+ *
+ * **DOMPurify's defaults are used as they come.** They drop `<script>`, event-handler attributes and `javascript:` URLs while
+ * keeping tables, lists, links, images and inline `style` attributes.
+ * `<style>` blocks and `<head>` do **not** survive them (measured), so a mail's
+ * own stylesheet is gone by the time anything reads this column — that is a
+ * typography problem for the page that renders it, not a sanitiser setting to
+ * loosen. A hand-written `ALLOWED_TAGS` would be a narrower list this project
+ * has no evidence for and would then have to maintain, against a library
+ * allow-list that has been attacked for a decade.
  *
  * **It does not address prompt injection**, which Phase 5's AI features need:
  * see the Known gaps table in the root CLAUDE.md.

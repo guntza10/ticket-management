@@ -40,4 +40,50 @@ describe("ticketKeys", () => {
       queryClient.getQueryState(ticketKeys.list(thirdPage))?.isInvalidated,
     ).toBe(true);
   });
+
+  // `detail` arrived on 2026-11-22 and it is the first key here that is not a
+  // list. The prefix relationship is the whole mechanism: a mutation that
+  // resolves a ticket will invalidate `all()` and has to reach both the list
+  // the row is on *and* the page showing that ticket. Nothing but this
+  // asserts it — making `detail()` stop spreading `all()` is a one-line edit
+  // that `tsc` and every other spec accept.
+  it("puts a ticket's own page underneath that key too", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(ticketKeys.detail("427"), {});
+
+    await queryClient.invalidateQueries({ queryKey: ticketKeys.all() });
+
+    expect(
+      queryClient.getQueryState(ticketKeys.detail("427"))?.isInvalidated,
+    ).toBe(true);
+  });
+
+  // The other half, and it is the reason the `"list"` segment was written in a
+  // week early: without it a list key and a detail key are both two elements
+  // long, so invalidating the lists alone would take the detail with it. Asked
+  // the way a mutation would ask — `invalidateQueries` with the list prefix,
+  // not by comparing arrays — because the rule under test is React Query's
+  // prefix matching rather than ours.
+  it("leaves a ticket's own page alone when only the lists are invalidated", async () => {
+    const listQuery = {
+      sortBy: "createdAt",
+      sortOrder: "desc",
+      page: 1,
+    } as const;
+
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(ticketKeys.list(listQuery), []);
+    queryClient.setQueryData(ticketKeys.detail("427"), {});
+
+    await queryClient.invalidateQueries({
+      queryKey: [...ticketKeys.all(), "list"],
+    });
+
+    expect(
+      queryClient.getQueryState(ticketKeys.list(listQuery))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(ticketKeys.detail("427"))?.isInvalidated,
+    ).toBe(false);
+  });
 });
