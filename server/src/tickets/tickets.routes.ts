@@ -296,7 +296,38 @@ router.get("/:id", async (req, res) => {
 // body asking for `status` or a new `subject` is ignored rather than refused,
 // the same decision POST /api/users makes about `role`.
 const assignTicketSchema = z.object({
-  assignedToId: z.string().nullable(),
+  assignedToId: z
+    .string()
+    // **The one character Postgres `text` cannot store, refused at the edge.**
+    // U+0000 is a legal JSON string and a legal `z.string()`, so without this
+    // it reached `connect` and the driver threw
+    // `invalid byte sequence for encoding "UTF8": 0x00` — a
+    // `DriverAdapterError`, which is **not** a
+    // `PrismaClientKnownRequestError`, so the catch below did not match, the
+    // rethrow ran, and the route answered `500 internal_error` where it
+    // promises 400 or 404 — logging a driver error per request, with no rate
+    // limit in front of it. Found by `security-reviewer` on 2026-11-24,
+    // measured through the route.
+    //
+    // It is the same shape as `.max(POSTGRES_INT4_MAX)` above: **a schema bound
+    // that is not the column's bound is a 500 waiting in the gap between
+    // them.** So this bound is the column's real one — `text` holds any valid
+    // UTF-8 except this byte — rather than a tighter guess.
+    //
+    // **`z.uuid()` was the tighter guess, and measuring it is what refused
+    // it.** It looks right: `users/create-user.ts` is the only writer of a
+    // `user` row and it uses `crypto.randomUUID()`. But the dev database holds
+    // an account whose id is a 32-character nanoid, written before public
+    // sign-up was disabled (checked 2026-11-24, 7 rows), and `z.uuid()` would
+    // make that person permanently unassignable. An id's *format* is a property
+    // of whoever wrote the row; the NUL byte is a property of the column.
+    //
+    // `.refine` before `.nullable()`, so unassigning never runs the check —
+    // `null` is a value this schema means.
+    .refine((id) => !id.includes("\u0000"), {
+      message: "assignedToId may not contain a NUL byte",
+    })
+    .nullable(),
 });
 
 // Assigning a ticket, and the app's first write to one from a person — every

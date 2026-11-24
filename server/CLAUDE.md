@@ -828,6 +828,24 @@ is why this is also the first route anywhere in the app that a plain agent can u
   agent, and `tickets-api-detail.spec.ts` pins that with a test named for it. The day a
   ticket belongs to the person holding it, that test is what has to change — tracked in
   the root `CLAUDE.md`'s Known gaps.
+- **The schema refuses a NUL byte, and that bound is the column's rather than the id's
+  format.** U+0000 is a legal JSON string and was a legal `z.string()`; Postgres `text`
+  cannot store it, so the value reached `connect` and the driver threw a
+  **`DriverAdapterError`** — which is *not* a `PrismaClientKnownRequestError`, so the
+  catch below did not match, the rethrow ran, and the route answered `500` where it
+  promises 400 or 404. Found by `security-reviewer` on 2026-11-24, measured through the
+  route, and it is the same shape as `.max(POSTGRES_INT4_MAX)` on the id: **a schema
+  bound that is not the column's bound is a 500 waiting in the gap between them.**
+  - **`z.uuid()` was the obvious narrower fix and measuring it is what refused it.**
+    `users/create-user.ts` is the only writer of a `user` row and it uses
+    `crypto.randomUUID()` — but the dev database holds an account whose id is a
+    32-character nanoid from before `disableSignUp`, so that person would have become
+    permanently unassignable. An id's *format* belongs to whoever wrote the row; the NUL
+    byte belongs to the column.
+  - **`?search=` has the same hole and is deliberately not fixed here** — it predates
+    this work (filtering, 2026-11-19) and has its own row in the root `CLAUDE.md`'s
+    Known gaps, with the trigger that would make one shared guard worth more than two
+    local ones.
 - **`GET /api/agents` is the list this endpoint's input comes from, and the two agree by
   construction.** Both carry `deletedAt: null`, so the dropdown offers exactly what the
   `PATCH` accepts. That agreement is not enforced by a type — it is two `WHERE` clauses

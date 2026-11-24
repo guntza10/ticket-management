@@ -382,6 +382,37 @@ test.describe("Assign API — what it refuses", () => {
     });
   }
 
+  // **The spec for a bug this unit shipped and then fixed** (found by
+  // `security-reviewer`, 2026-11-24). U+0000 is a legal JSON string and was a
+  // legal `z.string()`, but Postgres `text` cannot store it, so the value
+  // reached `connect` and the driver threw — as a `DriverAdapterError`, which
+  // is not a `PrismaClientKnownRequestError`, so the route's catch did not
+  // match and it answered **`500 internal_error`** with a driver error in the
+  // log, repeatable because nothing rate-limits this route. Measured: with the
+  // `.refine` removed from `assignTicketSchema`, this test reads 500 and the
+  // other 23 stay green.
+  //
+  // It is in its own test rather than in the loop above because the loop is
+  // about *shapes* a body can have wrong, and this is about one byte the
+  // column cannot hold — the same distinction the `2147483648` id case makes
+  // against `abc`.
+  test("is 400 for an assignee holding a byte Postgres cannot store", async ({
+    request,
+  }) => {
+    const created = await sendEmailExpectingNewTicket(
+      request,
+      newInboundEmail("assign-nul-byte"),
+    );
+
+    await signInViaApi(request, AGENT);
+    const response = await patchTicket(request, created.id, {
+      assignedToId: "\u0000",
+    });
+
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_body" });
+  });
+
   // The guard order, asserted on this verb too: `requireAuth` is on the router,
   // so a signed-out caller sending a nonsense id learns nothing about which ids
   // are well-formed — and nothing about which user ids exist either, which is
