@@ -4,6 +4,7 @@ import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth.ts";
 import usersRouter from "./users/users.routes.ts";
+import agentsRouter from "./users/agents.routes.ts";
 import ticketsRouter from "./tickets/tickets.routes.ts";
 import inboundEmailRouter from "./tickets/inbound-email.routes.ts";
 import { CLIENT_ORIGIN, PORT } from "./config.ts";
@@ -36,6 +37,15 @@ app.use("/api/users", usersRouter);
 // mount here without an admin check or a shared secret. The guard lives on the
 // router, not on this line.
 app.use("/api/tickets", ticketsRouter);
+
+// The assignee list behind the dropdown on /tickets/:id. Folder in src/users/
+// because the `user` table is what it reads, URL beside /api/tickets because
+// working tickets is who calls it — the same folder-versus-URL split the
+// webhook mount below spells out. Why it is a second router rather than a route
+// in usersRouter is argued in the module itself, and once is enough: the first
+// version of this comment made that case a third time, after the route file and
+// server/CLAUDE.md (trimmed 2026-11-24, clean-code-reviewer).
+app.use("/api/agents", agentsRouter);
 
 // The one route that is not called by a person. It is guarded by a shared
 // secret rather than a session (see require-webhook-secret.ts), and its module

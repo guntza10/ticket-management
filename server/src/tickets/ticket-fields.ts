@@ -35,6 +35,12 @@
 // `e2e/support/inbound-email.ts` hand-write the field arrays they assert,
 // because a spec that read the value under test could never notice the server
 // reading the wrong one.
+//
+// **Still three, with four routes reading them** (2026-11-24): the assignment
+// PATCH answers `TICKET_DETAIL_FIELDS` rather than a shape of its own, so the
+// detail array in `e2e/support/tickets.ts` guards both and a column added for
+// one of them cannot reach the other unnoticed. A verb that needs a *different*
+// shape is the one that pays the price named below.
 
 // The list's answer: seven fields, and the narrowing is the point rather than
 // an oversight.
@@ -87,13 +93,27 @@ export const TICKET_LIST_FIELDS = {
 //
 // `assignedTo` is a relation hop rather than the scalar `assignedToId`, because
 // the page prints a name and an id renders as nothing a person can read. It is
-// the first nested `select` in this server. Nothing can assign a ticket yet, so
-// it is `null` on every row today and the page says "Unassigned" — the field is
-// here because the page reads it, not because the data is interesting.
+// the first nested `select` in this server. **Since `PATCH /api/tickets/:id`
+// (2026-11-24) it is also what that route answers with**, so the one shape
+// describes both reading a ticket and changing who holds it — which is why
+// assignment added no fourth entry to this file.
 //
-// `updatedAt` is deliberately out: no endpoint can change a ticket, so it
-// equals `createdAt` on every row and a "Last updated" line would be telling
-// the reader something untrue-by-accident. It lands with `PATCH`.
+// It carries no `deletedAt` filter, so a ticket assigned to somebody whose
+// account was later deleted still reports that person's name. **Deliberate**:
+// the ticket genuinely is assigned, and "Unassigned" would be a lie that hides
+// the one thing worth doing about it, which is to hand the ticket to somebody
+// who is still here. `GET /api/agents` does filter them out, so the name is
+// shown and cannot be chosen — see `client/.../AssigneeSelect.tsx`, which keeps
+// the current assignee as an option for exactly this case.
+//
+// **`updatedAt` landed here with that PATCH, which is what this comment said
+// would happen.** It read "deliberately out: no endpoint can change a ticket,
+// so it equals `createdAt` on every row and a 'Last updated' line would be
+// telling the reader something untrue-by-accident. It lands with `PATCH`." An
+// assignment is a change a reader can want the time of, and `@updatedAt` in
+// `schema.prisma` is what moves the column. It stays out of the other two
+// answers: a list has nowhere to put it, and the webhook's caller is told the
+// row was created a moment ago.
 // `subjectNormalized` stays out everywhere — it is the duplicate guard's
 // working column, not anybody's answer.
 export const TICKET_DETAIL_FIELDS = {
@@ -107,6 +127,7 @@ export const TICKET_DETAIL_FIELDS = {
   senderEmail: true,
   assignedTo: { select: { id: true, name: true } },
   createdAt: true,
+  updatedAt: true,
 };
 
 // The webhook's answer, and the only one of the three that carries the raw

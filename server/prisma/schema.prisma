@@ -103,9 +103,22 @@ model Ticket {
   // escaping `%`/`_` it cannot be undone by the next person who adds a filter.
   subjectNormalized String
 
-  // Null is the shared pool — nobody has picked it up. Nothing writes it yet;
-  // assignment is its own endpoint in a later phase, so a created ticket
-  // always lands here as null.
+  // Null is the shared pool — nobody has picked it up. A created ticket always
+  // lands here as null: the webhook's schema does not accept an assignee and
+  // zod strips one that is sent.
+  //
+  // **`PATCH /api/tickets/:id` writes it since 2026-11-24** (this comment said
+  // "nothing writes it yet" until then), through the relation rather than this
+  // scalar — `connect: { id, deletedAt: null }` or `disconnect: true` — so
+  // Postgres refuses a soft-deleted account instead of a check the handler did
+  // a moment earlier. **Assignment is not ownership:** nothing reads this
+  // column to decide who may *read* a ticket, and `GET /api/tickets/:id` still
+  // answers any signed-in agent.
+  //
+  // **No index on it, and the rule is the one every other column here follows.**
+  // Nothing filters or orders by it — an "assigned to me" filter is the first
+  // thing that would, and it is deliberately not built. The day it is, this is
+  // a column with real selectivity, unlike status and category.
   //
   // No onDelete, and that is deliberate rather than forgotten: with every
   // foreign-key field optional, Prisma's default already *is* SetNull, which

@@ -82,9 +82,22 @@ async function expectTicketShown(page: Page, ticket: TicketResponse) {
   // "Open" as a word, not `open`: the column is a Postgres enum and the
   // sentence a person reads is `statusLabel`'s job.
   await expect(page.getByText("Open", { exact: true })).toBeVisible();
-  // Every ticket is unassigned today — nothing can assign one — so this is the
-  // branch the field actually shows, and an em dash or a blank would fail it.
-  await expect(page.getByText("Unassigned")).toBeVisible();
+  // **The assignee is a dropdown since 2026-11-24, and this is the one place in
+  // a browser that says so.** Located by role and name, so it fails on a
+  // version that printed the name as text: a `<label htmlFor>` pointing at the
+  // trigger is what gives it the accessible name "Assigned to", and jsdom can
+  // pin that name but not that a screen reader reads the value out with it.
+  // Every ticket this file posts is fresh, so "Unassigned" is the branch on
+  // screen — a blank trigger, which is what Radix draws for a value with no
+  // matching option, would fail it.
+  await expect(
+    page.getByRole("combobox", { name: "Assigned to" }),
+  ).toHaveText("Unassigned");
+  // The label only, not the timestamp: `toLocaleString()` makes its text depend
+  // on the machine's locale and timezone. That it reads `updatedAt` rather than
+  // `createdAt` is `TicketDetailPage.test.tsx`'s claim, where the fixture gives
+  // the two different days.
+  await expect(page.getByText("Last updated", { exact: true })).toBeVisible();
 }
 
 function backLink(page: Page) {
@@ -238,7 +251,9 @@ test.describe("Ticket detail", () => {
     // the field label, so this fails on a card rendered from an empty object
     // just as it would on one holding a real ticket.
     await expect(page.getByText("From", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Unassigned")).toHaveCount(0);
+    await expect(
+      page.getByRole("combobox", { name: "Assigned to" }),
+    ).toHaveCount(0);
     await expect(page.getByText("Received", { exact: true })).toHaveCount(0);
   });
 });

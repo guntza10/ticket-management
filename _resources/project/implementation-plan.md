@@ -63,7 +63,20 @@ unfinished half named on the line itself
       step did not ask for — a search over `subject`, `senderName` and `senderEmail`,
       case-insensitive, with LIKE wildcards escaped. All three AND together
 - [x] Implement get ticket API endpoint
-- [ ] Implement update ticket API endpoint (change status, assign agent)
+- [~] Implement update ticket API endpoint (change status, assign agent) — **assigning
+      done** 2026-11-24: `PATCH /api/tickets/:id` taking one field, `assignedToId`, with
+      `null` meaning the shared pool, behind `requireAuth` alone so an agent can pick up
+      their own work. It answers `TICKET_DETAIL_FIELDS` rather than a fourth shape, and
+      `400 invalid_assignee` for a user who does not exist or has been deleted — the
+      `connect` carries `deletedAt: null`, so Postgres refuses them. It came with
+      **`GET /api/agents`** (not in the course's list), the id-and-name list the dropdown
+      is built from, because `GET /api/users` is admin-only and paginated.
+      **Changing the status is the unfinished half** and is the next unit
+- [x] Add the assignee control to the ticket detail page — **[ours]**, not a course line:
+      the step above is an endpoint, and the dropdown that calls it landed with it on
+      2026-11-24. `AssigneeSelect` in `features/tickets/components/`, a Radix Select
+      named by a real `<label htmlFor>`, which also makes `/tickets/:id` the first page
+      in the app that writes
 - [x] Create ticket list page — a table at `/tickets`, newest first, no controls
 - [x] Add the filtering and sorting UI — **sorting done**: every column header on
       `/tickets` sorts, built on TanStack Table v9 with `manualSorting`, and the sort

@@ -472,14 +472,19 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `TicketsFilters`, each plus its own `columns.tsx` for the table, and since 2026-11-22
   `SubjectCell`, `StatusBadge`, `CategoryBadge` and `TicketBody` — the first three
   because the detail page became a second caller of what `columns.tsx` used to own, the
-  fourth because it holds the rule that only `bodyHtmlSanitized` is ever rendered).
+  fourth because it holds the rule that only `bodyHtmlSanitized` is ever rendered —
+  plus `AssigneeSelect` since 2026-11-24, which is the feature's **first component that
+  writes**).
   **Each `columns.tsx` holds that table's TanStack column definitions, the `features` it
   switches on, and whatever label maps only its cells read** — the `Deleted` badge and
   the edit/delete dialogs for users. Tickets' `columns.tsx` holds no label map at all
   since 2026-11-22: each of its cells is now one component, because the detail page
   renders the same badges. The two are deliberately not shared: a column added to the roster says nothing about the ticket
-  list. Tickets has no dialogs at all, because a ticket's only writer is the
-  inbound-email webhook.
+  list. Tickets has no dialogs at all — **and since 2026-11-24 that is no longer because
+  nothing writes a ticket**: `AssigneeSelect` writes one. A dialog is what the users
+  feature needs because creating and editing an account is a form with several fields
+  and a cancel; assigning is one dropdown that commits on change, so there is nothing to
+  confirm and nothing to abandon.
   - **`features/tickets/labels.ts` is the one thing at a feature's root** (2026-11-19),
     holding `statusLabel` and `categoryLabel`. They were in `columns.tsx` until the
     filter dropdowns became a second reader of the same words: a copy beside the dropdown
@@ -514,6 +519,41 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     into the filter bar, so nothing here gained a second debounced control and the
     refusal stands unchanged. What remains of the trigger is the first half — a second
     control that debounces.
+  - **`AssigneeSelect` is the first `Select` in the app outside a form, and the first
+    component in `features/tickets/` that writes** (2026-11-24). It owns the agent list
+    (`useAgents`), the write (`useAssignTicket`) and both failure messages; the page
+    passes it the ticket and nothing else, which is what keeps `TicketDetailPage` a page
+    that reads one query and arranges what came back. It scores on question 2 of
+    **When to extract a unit** — a query, a mutation and three disabled reasons, each
+    able to be wrong on its own — and on question 3.
+    Four details are load-bearing.
+    **It renders its own `<dt>`/`<dd>` pair**, unlike its three siblings in the page's
+    `<dl>`, so the visible words "Assigned to" are a real `<label htmlFor>` pointing at
+    the trigger. `TicketsFilters` has to use an `sr-only` label because a toolbar has no
+    room for visible ones; here there is room, and one copy of the words beats two.
+    **`aria-label` would be wrong rather than merely redundant** — the same rule as the
+    toolbar: it outranks the trigger's content in the accessible-name computation, and
+    that content is `SelectValue`, the name of the person currently holding the ticket.
+    **The value is the server's answer, never local state.** There is no optimistic
+    update: the trigger shows the old name until the refetch lands, which is staleness
+    rather than fiction, and `disabled` is what says work is happening.
+    **`withCurrentAssignee` adds the person back when the endpoint left them out**, and
+    this is reachable today rather than defensive: `GET /api/agents` filters
+    soft-deleted accounts out while deleting a user does not clear the tickets they
+    hold, and Radix renders a **blank** trigger for a `value` with no matching item — so
+    without it a ticket that *is* assigned reads as "nobody has picked this up". It
+    opens no way to write that was not there before, because the person is an option only
+    while they are the current value and Radix does not fire `onValueChange` for the
+    value already selected.
+    **`FilterSelect` was deliberately not shared with it.** That one is a local
+    component inside `TicketsFilters.tsx` taking a fixed enum and a `labels` record; this
+    one takes a list from the server and has a loading state, an error state and a
+    mutation. Two callers that disagree about nearly everything is the guessed API
+    question 4 is really about — see **When to extract a unit** in the root
+    [`../CLAUDE.md`](../CLAUDE.md). What they genuinely do share is the sentinel trick,
+    because Radix refuses `value=""`: `"__any__"` there, `"__unassigned__"` here, each
+    spelled so the real set cannot contain it, and each resolved by looking the chosen
+    value up in the real array with `.find`.
   - **`TicketsFilters` owns the half-typed search term and nothing else** — the URL owns
     the filters. It scores on question 2 of **When to extract a unit** (a `draft`, a
     debounce timer, a sync back from the URL — all able to be wrong on their own) and
@@ -595,8 +635,24 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `create-user.ts`, `update-user.ts`, `delete-user.ts`, and `query-key.ts` holding the
   `userKeys` factory all four name. `features/tickets/api/` holds `get-tickets.ts`
   (`useTickets` + `TicketRow`), `get-ticket.ts` (`useTicket` + `TicketDetail`, since
-  2026-11-22) and its own `query-key.ts` exporting `ticketKeys`; no mutation files yet,
-  because nothing writes a ticket from the UI.
+  2026-11-22), `get-agents.ts` and `assign-ticket.ts` (both 2026-11-24) and its own
+  `query-key.ts` exporting `ticketKeys`. **This said "no mutation files yet, because
+  nothing writes a ticket from the UI" until `assign-ticket.ts` arrived** —
+  `useAssignTicket` takes the id as a hook argument and the new assignee as the `mutate`
+  argument, the shape `useUpdateUser` uses, so the body cannot disagree with the URL. Its
+  `null` is a value the caller means and the server's schema **requires** the key, which
+  is the opposite of `updateUserSchema`'s blank password; copying either one without
+  reading both is how that gets confused.
+  **`get-agents.ts` is a reader of a different resource living in this feature**, which
+  is the one thing about it worth arguing over. It holds `Agent`, `useAgents` and its own
+  `agentKeys` — **not** in `query-key.ts`, because that file is the `ticketKeys`
+  hierarchy whose root exists so a ticket mutation can invalidate every ticket query at
+  once; putting agents under `["tickets"]` would make assigning a ticket refetch the list
+  of people, and a second unrelated factory in that file would stop `ticketKeys.` meaning
+  "every key this feature has". It lives here because this is its only reader and because
+  `.oxlintrc.json` forbids `features/tickets/` importing `features/users/` outright.
+  **Trigger for moving it: a second reader** — at which point it is `lib/` or a feature of
+  its own, with two callers' worth of evidence instead of a guess.
   **`TicketDetail` is written out rather than extended from `TicketRow`**, because the
   two are separate contracts with separate allow-lists on the server, and `&`-ing them
   would read as though one endpoint produced both. **It deliberately does not carry

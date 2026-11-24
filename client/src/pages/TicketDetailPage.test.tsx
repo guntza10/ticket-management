@@ -4,6 +4,7 @@ import type { AxiosResponse } from "axios";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import type { Agent } from "@/features/tickets/api/get-agents";
 import type { TicketDetail } from "@/features/tickets/api/get-ticket";
 import TicketDetailPage from "@/pages/TicketDetailPage";
 import { axiosErrorWithStatus } from "@/test/axios-error";
@@ -18,7 +19,7 @@ import { axiosErrorWithStatus } from "@/test/axios-error";
 // server.
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: { get: vi.fn() },
+  api: { get: vi.fn(), patch: vi.fn() },
 }));
 
 // Answered as an **agent** rather than an admin, the same quiet assertion
@@ -40,10 +41,34 @@ const TICKET: TicketDetail = {
   senderEmail: "ana.ruiz@example.com",
   assignedTo: null,
   createdAt: "2026-02-20T09:30:00.000Z",
+  // **Deliberately a different day from `createdAt`.** The page draws both, and
+  // identical values would let it read the wrong field in either line without a
+  // test noticing — which is exactly the mistake available here, since the two
+  // were equal on every real row until assignment existed.
+  updatedAt: "2026-02-21T14:05:00.000Z",
 };
 
-function respondWith(ticket: TicketDetail) {
-  vi.mocked(api.get).mockResolvedValue({ data: { ticket } } as AxiosResponse);
+const AGENTS: Agent[] = [
+  { id: "u-ana", name: "Ana Agent" },
+  { id: "u-ben", name: "Ben Agent" },
+];
+
+/**
+ * The page asks for two things now, so the fake answers by URL.
+ *
+ * `mockResolvedValue` was enough while there was one request; with
+ * `AssigneeSelect` on the page there is a second, and a single canned answer
+ * would hand the agent list a `{ ticket }` envelope and leave the dropdown
+ * reading `undefined.agents` — which is the mistake somebody will make when a
+ * third request joins the page.
+ */
+function respondWith(ticket: TicketDetail, agents: Agent[] = AGENTS) {
+  vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === "/api/agents") {
+      return Promise.resolve({ data: { agents } } as AxiosResponse);
+    }
+    return Promise.resolve({ data: { ticket } } as AxiosResponse);
+  });
 }
 
 function failWith(status: number) {
@@ -100,17 +125,37 @@ describe("TicketDetailPage", () => {
     expect(screen.getByText(/The total does not match my order/)).toBeVisible();
   });
 
-  it("says a ticket nobody owns is unassigned rather than leaving it blank", async () => {
-    // `assignedTo` is `null` on every row today — nothing can assign a ticket —
-    // so this is the only branch of that field reachable at all. Its own test
-    // because an empty `<dd>` under a visible "Assigned to" label is the
-    // failure mode, and that reads as a bug in the page rather than as an
-    // unassigned ticket.
+  it("puts the assignee control on the page, naming who holds the ticket", async () => {
     respondWith(TICKET);
 
     renderDetailPage();
 
-    expect(await screen.findByText("Unassigned")).toBeVisible();
+    // The page's half of assignment, and all of it: that the control is here
+    // and is handed this ticket. **What it decides is `AssigneeSelect`'s own
+    // test** — the deleted-assignee option, the three reasons it is disabled,
+    // the two failure messages. Located by role and name, so the visible
+    // "Assigned to" really is the dropdown's label rather than text beside it.
+    expect(
+      await screen.findByRole("combobox", { name: "Assigned to" }),
+    ).toHaveTextContent("Unassigned");
+  });
+
+  it("draws Received and Last updated from their own fields", async () => {
+    respondWith(TICKET);
+
+    renderDetailPage();
+
+    // Two lines, two fields, and the fixture gives them different days — so a
+    // page reading `createdAt` into both would fail here. Dates are formatted
+    // through `toLocaleString`, so the expected value is derived the same way
+    // rather than written out: pinning a formatted string would make this test
+    // about the machine's locale instead of about which field was read.
+    expect(
+      await screen.findByText(new Date(TICKET.createdAt).toLocaleString()),
+    ).toBeVisible();
+    expect(
+      screen.getByText(new Date(TICKET.updatedAt).toLocaleString()),
+    ).toBeVisible();
   });
 
   it("asks the endpoint for the id in the URL", async () => {

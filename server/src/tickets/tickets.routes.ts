@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../db.ts";
-import type { Prisma } from "../generated/prisma/client.ts";
+// A value import, not `import type`, because the PATCH below needs
+// `instanceof` to recognise a Prisma error. The list and the detail route only
+// need the namespace's types, which is what this used to be.
+import { Prisma } from "../generated/prisma/client.ts";
 import { requireAuth } from "../require-auth.ts";
 import {
   ticketListQuerySchema,
@@ -29,8 +32,16 @@ const router = Router();
 //
 // On the router rather than on the route, the shape users.routes.ts uses: the
 // mistake that actually ships is a route added later without the guard.
-// requireAdmin is deliberately not imported here, so nobody can add it by
-// accepting an autocomplete suggestion.
+// requireAdmin is simply not imported, because nothing in this file uses it.
+//
+// **That last sentence read "deliberately not imported here, so nobody can add
+// it by accepting an autocomplete suggestion" until 2026-11-24, and it credited
+// a guard that does not exist** — typing the name in an editor *offers* the
+// auto-import, and an unused import would be a lint error rather than a shipped
+// bug. What actually refuses an admin-only ticket list is a test:
+// tickets-api.spec.ts's "answers an agent session". Flagged by
+// clean-code-reviewer; the same sentence had been copied into
+// users/agents.routes.ts and is fixed there in the same pass.
 router.use(requireAuth);
 
 // One entry per sortable column, rather than the shorter `{ [sortBy]: order }`.
@@ -265,6 +276,131 @@ router.get("/:id", async (req, res) => {
   }
 
   res.json({ ticket });
+});
+
+// What a caller may change about a ticket: who is working it, and nothing else
+// yet. One required key, because this route has exactly one field — an empty
+// body is not "change nothing", it is a request with no content, and a 400 says
+// so rather than answering 200 to a no-op.
+//
+// **`null` is a value here, not an absence**, which is the opposite of
+// `updateUserSchema`'s blank password. There "no change" had to travel as a
+// missing key because the server hashes whatever it is sent; here the two
+// things a caller can mean are "this person" and "nobody", and nobody is a
+// state the column can hold.
+//
+// **Not in core/**, for the same reason `ticketIdParamSchema` above is not: the
+// client sends an id it was handed by GET /api/agents and validates nothing of
+// its own, so this schema has a reader on one side only — which is that
+// folder's own test for belonging in it. zod also strips every other key, so a
+// body asking for `status` or a new `subject` is ignored rather than refused,
+// the same decision POST /api/users makes about `role`.
+const assignTicketSchema = z.object({
+  assignedToId: z.string().nullable(),
+});
+
+// Assigning a ticket, and the app's first write to one from a person — every
+// ticket until now was created by the webhook and then never changed.
+//
+// Behind the same `router.use(requireAuth)` as the two reads above, with no
+// admin check, which is the whole shape of the feature: a complex ticket goes
+// into a shared pool any agent can pick up
+// (`_resources/project/requirements.md` §2), so picking one up cannot be an
+// admin's privilege. An admin may assign too, because an admin can do
+// everything an agent can.
+//
+// **Assignment is not ownership.** Nothing downstream reads `assignedToId` to
+// decide who may *read* a ticket — `GET /api/tickets/:id` still answers any
+// signed-in agent, and `tickets-api-detail.spec.ts` pins that. The day a ticket
+// belongs to the person it is assigned to, that is a second decision and a
+// different diff.
+//
+// Params are parsed before the body so a caller fixing one mistake at a time is
+// sent to the part of the request that is wrong: `invalid_params` for the path,
+// `invalid_body` for the JSON. The guard runs before both, because it is on the
+// router — a signed-out caller sending a nonsense id learns nothing about which
+// ids are well-formed.
+router.patch("/:id", async (req, res) => {
+  const parsedParams = ticketIdParamSchema.safeParse(req.params);
+  if (!parsedParams.success) {
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const parsedBody = assignTicketSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ error: "invalid_body" });
+    return;
+  }
+
+  const id = parsedParams.data.id;
+  const { assignedToId } = parsedBody.data;
+
+  try {
+    // **One statement, and the rule lives in the WHERE** — the shape
+    // `delete-user.ts` uses. `connect` takes the non-unique `deletedAt: null`
+    // beside the unique `id`, so *Postgres* refuses a soft-deleted account
+    // rather than a read this handler did a moment earlier and has to trust.
+    // A findUnique first cannot close the gap between itself and the write, and
+    // it would make the catch below look unreachable — which is how a catch
+    // ends up untested and then wrong.
+    //
+    // `disconnect: true` rather than `assignedToId: null`, so both directions
+    // go through the relation and read as the same kind of change.
+    //
+    // It answers TICKET_DETAIL_FIELDS — the shape the detail page already
+    // holds, so this creates no fourth answer shape to put a spec in front of,
+    // and the client can drop the answer straight into the cache entry it came
+    // from. `updatedAt` is in that list as of this change, and `@updatedAt` in
+    // schema.prisma is what moves it.
+    const ticket = await prisma.ticket.update({
+      where: { id },
+      data: {
+        assignedTo:
+          assignedToId === null
+            ? { disconnect: true }
+            : { connect: { id: assignedToId, deletedAt: null } },
+      },
+      select: TICKET_DETAIL_FIELDS,
+    });
+
+    res.json({ ticket });
+  } catch (err) {
+    // P2025 is "something this operation needed was not found", and this
+    // statement has two things it needs: the ticket, and the person being
+    // connected. Prisma reports both the same way, so one diagnostic read tells
+    // them apart — the same pattern softDeleteUser uses, and for the same
+    // reason it is a read *after* the failed write rather than before it.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      const exists = await prisma.ticket.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+
+      if (!exists) {
+        res.status(404).json({ error: "ticket_not_found" });
+        return;
+      }
+
+      // The ticket is there, so what was not found is the assignee: no such
+      // user, or one whose account has been deleted. **400 rather than 404**,
+      // because the thing that does not exist was named in the *body* — a 404
+      // on a PATCH says the resource being patched is missing, and this one is
+      // not. The client cannot normally produce it: the dropdown is built from
+      // GET /api/agents, which applies the same `deletedAt: null`. It is
+      // reachable when somebody is deleted between the list arriving and the
+      // choice being made, and by anything calling this API by hand.
+      res.status(400).json({ error: "invalid_assignee" });
+      return;
+    }
+
+    // Not ours to interpret — rethrow, or a bug ships as a 400 about an
+    // assignee.
+    throw err;
+  }
 });
 
 export default router;

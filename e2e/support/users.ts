@@ -14,6 +14,55 @@ export const ALLOWED_FIELDS = [
   "role",
 ];
 
+export const AGENTS_URL = `${API_URL}/api/agents`;
+
+/**
+ * Exactly the fields `GET /api/agents` selects, hand-written for the same
+ * reason as `ALLOWED_FIELDS` above.
+ *
+ * **Two, where the roster answers six, and the narrowing is the point.** This
+ * is the only user data the app shows a caller who is not an admin, so an
+ * address, a role or a `deletedAt` turning up here would be new reach for a
+ * dropdown that draws a name and submits an id. A bare `findMany()` would ship
+ * all of them, `password`-less but including whatever the next migration adds.
+ */
+export const ALLOWED_AGENT_FIELDS = ["id", "name"];
+
+/** Everybody a ticket can be assigned to, exactly as the endpoint answers. */
+export async function readAgents(request: APIRequestContext) {
+  const response = await request.get(AGENTS_URL);
+
+  // Asserted here so a failure lands on the line that broke rather than later
+  // on a confusing `undefined`.
+  expect(response.status()).toBe(200);
+  return (await response.json()) as { agents: { id: string; name: string }[] };
+}
+
+/**
+ * The id of the assignable person with this name, which is what a `PATCH` body
+ * needs.
+ *
+ * It asks `GET /api/agents` rather than the roster because that is the list the
+ * dropdown is built from, so a spec assigning somebody is choosing from exactly
+ * what the UI could offer — and an agent session cannot read the roster at all.
+ * Names are unique among the two seeded accounts and among anything
+ * `createUserViaApi` writes (`Created <label>`), so one lookup is unambiguous.
+ */
+export async function findAgentId(request: APIRequestContext, name: string) {
+  const { agents } = await readAgents(request);
+  const agent = agents.find((candidate) => candidate.name === name);
+
+  // `throw` rather than an `expect(...).toBeDefined()` beside a non-null
+  // assertion: the check and the narrowing are then one statement, and a
+  // missing person fails on this line saying which name was not offered
+  // instead of three lines later on a confusing `undefined` in the body.
+  if (agent === undefined) {
+    throw new Error(`${name} was not offered as an assignee`);
+  }
+
+  return agent.id;
+}
+
 /**
  * One row of the roster, in the shape the endpoint answers. Hand-written rather
  * than derived from `ALLOWED_FIELDS` above, which is a list of names and not a

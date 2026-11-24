@@ -55,8 +55,16 @@ export const ALLOWED_TICKET_LIST_FIELDS = [
  * turn on exact quoted claims.)
  *
  * `assignedTo` is the relation rather than the scalar `assignedToId`, so the
- * answer carries a name somebody can read. `subjectNormalized` and `updatedAt`
- * are out, as everywhere.
+ * answer carries a name somebody can read. `subjectNormalized` is out, as
+ * everywhere.
+ *
+ * **`updatedAt` joined this list on 2026-11-24 and is still out of the other
+ * two**, which is what keeps the assertion sharp. It was absent from all three
+ * while every ticket was written once by the webhook and never changed, so the
+ * column equalled `createdAt` on every row and said nothing; assignment is the
+ * first thing that moves it, and this is the only answer with a reader for it.
+ * `PATCH /api/tickets/:id` selects the same constant, so both verbs are held to
+ * this one array.
  */
 export const ALLOWED_TICKET_DETAIL_FIELDS = [
   "assignedTo",
@@ -69,7 +77,41 @@ export const ALLOWED_TICKET_DETAIL_FIELDS = [
   "senderName",
   "status",
   "subject",
+  "updatedAt",
 ];
+
+/**
+ * `PATCH /api/tickets/:id` with whatever body a spec wants to send.
+ *
+ * The body is an open record so a spec can post `{}`, a wrong type, or a key
+ * the schema does not know, and prove the refusal or the strip without a cast
+ * at the call site — the same shape `postInboundEmail` takes and for the same
+ * reason. Nothing is asserted about the status: half these specs are about the
+ * status being a refusal.
+ */
+export function patchTicket(
+  request: APIRequestContext,
+  id: string | number,
+  data: Record<string, unknown>,
+) {
+  return request.patch(`${TICKETS_URL}/${id}`, { data });
+}
+
+/**
+ * Hands a ticket to somebody, or puts it back in the shared pool with `null`.
+ *
+ * The typed half of `patchTicket` above, and the only body the app itself ever
+ * sends. `null` is a value the caller means rather than a field left out — the
+ * schema requires the key — so it is spelled as an argument and not as an
+ * absence.
+ */
+export function assignTicket(
+  request: APIRequestContext,
+  id: string | number,
+  assignedToId: string | null,
+) {
+  return patchTicket(request, id, { assignedToId });
+}
 
 /** One ticket, by id. The status is the caller's to assert. */
 export function readTicket(request: APIRequestContext, id: string | number) {

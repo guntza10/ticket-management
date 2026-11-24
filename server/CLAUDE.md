@@ -68,6 +68,15 @@ Express 5 + TypeScript API on Node 24. Shared, monorepo-level rules live in
   shape `users.routes.ts` uses, and for a sharper reason: if a second route under this
   mount were added without the guard there is no session layer behind it to catch the
   omission, which `/api/users` always has.
+- **`src/users/` holds two routers as well, since 2026-11-24, and the split is the
+    same one.** `agents.routes.ts` answers `GET /api/agents` — the id-and-name list the
+    assignee dropdown is built from — and it reads the `user` table, so the folder is
+    this one. But it is behind **`requireAuth` alone**, because assigning a ticket is an
+    agent's job, while every route in `users.routes.ts` is admin-only. A route added to
+    that file without thinking would inherit `requireAdmin` and leave the dropdown empty
+    for exactly the people the feature is for. Its URL sits beside `/api/tickets`
+    rather than under `/api/users`, which is the folder-versus-URL rule above read from
+    the other end: the folder follows the table, the URL follows the caller.
 - **`src/tickets/` holds two routers, and the split follows the door, not the file
     size.** `inbound-email.routes.ts` and `tickets.routes.ts` describe the same resource
     but sit behind different URLs and answer different questions at the door —
@@ -192,12 +201,16 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
     parameter instead.
 - **Endpoints returning user data always `select` an allow-list of fields.** A bare
   `findMany()` ships every column the table happens to have, including whatever the next
-  migration adds. That list is **one constant per *answer shape*** — not one per resource. For users
+  migration adds. That list is **one constant per *answer shape*** — not one per resource. For `/api/users`
   that is a single exported constant, `PUBLIC_USER_FIELDS` in `users/create-user.ts`,
   which all four verbs import, so a column added to it reaches every answer at once:
   GET, POST, PATCH and DELETE all answer one user in the same shape, and two hand-kept
-  copies of that list would drift. Tickets have **two**, because a list and the
-  webhook's answer are deliberately different shapes — see **Tickets (the list)**. `deletedAt` is in the list because the
+  copies of that list would drift. **The `user` table has a second shape since
+  2026-11-24** — `ASSIGNABLE_AGENT_FIELDS` in `users/agents.routes.ts`, two columns,
+  because that answer is the only user data the app shows a caller who is not an admin.
+  Tickets have **three** (this line said "two" until `GET /api/tickets/:id` arrived on
+  2026-11-22): the list, the webhook's answer, and the detail — which `PATCH` shares
+  rather than adding a fourth. See **Tickets (the list)** and **Tickets (the detail)**. `deletedAt` is in the list because the
   roster deliberately returns deleted rows, so the client can tell which ones they are.
   Nobody writes a `select` of their own; the two that existed were hand-kept
   copies until 2026-10-22, with a comment claiming they were shared. A plain object is
@@ -591,7 +604,13 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   - **`status` and `category` sort order is not provable at the API layer yet.** The
     webhook is the only way a spec can create a ticket and it always writes `open` with
     no category, so the two specs for those columns assert only that the column is
-    accepted. It becomes assertable with `PATCH /api/tickets/:id`.
+    accepted. **This line said "it becomes assertable with `PATCH /api/tickets/:id`"
+    until 2026-11-24, when that route arrived and did not deliver it** — it writes one
+    field, `assignedToId`, and deliberately refuses to touch `status`. What would
+    deliver it is the status half of that endpoint, which is the next unit; a classifier
+    is what would deliver the category half. Recorded rather than quietly re-pointed,
+    because a pre-registered trigger that named the wrong endpoint is worth more as
+    evidence than a tidy line.
 - **Nothing indexes any sortable column**, by the same rule as the other Ticket columns —
   the trigger is a measured slow query or pagination, not the first `ORDER BY`. There are
   five of them now rather than one, which does not change the rule but is worth knowing
@@ -659,7 +678,10 @@ different question, so OR-ing them would widen rather than narrow.
   test database: `?status=resolved` is proven by the created ticket being **absent**, and
   the category filter the same way. Verified positively by hand against the dev database,
   which `prisma/seed-tickets.ts` fills with all three statuses and all three categories.
-  It becomes assertable with `PATCH /api/tickets/:id`.
+  **Unchanged by `PATCH /api/tickets/:id` (2026-11-24), which this line used to name as
+  what would fix it** — see the matching note under **Tickets (the list)**. That route
+  writes an assignee and nothing else, so the status half of it is still what would make
+  these assertable.
 - **No index on anything filtered**, unchanged by this and for a sharper reason than
   before: `ILIKE '%term%'` cannot use a btree index at all, so the `createdAt` index that
   lands with pagination would do nothing for the search. Trigram (`pg_trgm`) is the
@@ -758,13 +780,78 @@ an agent is for.
   sending a nonsense id gets `401`, not `400`, and so learns nothing about which ids are
   well-formed. Its own spec says so.
 
+## Tickets (assignment)
+
+`PATCH /api/tickets/:id` (2026-11-24) — **the app's first write to a ticket from a
+person.** Every ticket before it was created by the webhook and then never changed, which
+is why this is also the first route anywhere in the app that a plain agent can use to
+*change* something.
+
+- **It takes one field and `null` is a value it means.** `assignTicketSchema` is
+  `z.object({ assignedToId: z.string().nullable() })`, and the key is **required**: a body
+  with no `assignedToId` is `400 invalid_body`, because this endpoint has only the one
+  field and an empty body is an instruction with no content. That is the opposite of
+  `updateUserSchema`'s password, where "leave it alone" has to travel as an *absent*
+  field — worth knowing before copying either one, and the difference is that hashing
+  makes "the same value resent" undetectable while "nobody" is a state the column holds.
+- **The schema is not in `core/`**, like `ticketIdParamSchema` and unlike
+  `ticketListQuerySchema`: the client sends an id `GET /api/agents` handed it and
+  validates nothing of its own, so there is a reader on one side only.
+- **zod strips the rest, so `status` and `subject` are ignored rather than refused** — the
+  same decision `POST /api/users` makes about `role`. `tickets-api-assign.spec.ts` pins it
+  with a body asking for `status: "closed"` and asserting the ticket is still `open`,
+  which matters more here than usual: there is no endpoint anywhere that may change a
+  status yet, and this body is the shortest way to get one by accident.
+- **One statement, and the rules live in the `WHERE`** — the shape `delete-user.ts` uses.
+  `connect: { id: assignedToId, deletedAt: null }` puts a non-unique filter beside the
+  unique one, so *Postgres* refuses a soft-deleted account; `disconnect: true` is the
+  other direction, written through the relation rather than as `assignedToId: null` so
+  both read as the same kind of change. A `findUnique` first cannot close the gap between
+  itself and the write, and it would make the `catch` look unreachable.
+- **`P2025` means two different things here, and one diagnostic read tells them apart.**
+  That statement needs two rows — the ticket and the person — and Prisma reports both
+  absences with the same code, so the `catch` does a single `findUnique` for the ticket:
+  no ticket is `404 ticket_not_found`, a ticket that exists is **`400 invalid_assignee`**.
+  Same pattern as `softDeleteUser`, and for the same reason it is a read *after* the
+  failed write rather than before it. Anything else is rethrown — a bug must not ship as
+  a 400 about an assignee.
+  - **`Prisma` is imported as a value here**, not `import type`, because `instanceof`
+    needs the real namespace. `users.routes.ts` already does it this way.
+- **It answers `TICKET_DETAIL_FIELDS`, which is the decision that keeps the spec count
+  honest.** A fourth answer shape would inherit none of the key-set specs — `ticket-fields.ts`
+  warns about exactly that — so this verb is held to the same array as
+  `GET /api/tickets/:id`, and the client can drop the answer into the cache entry it came
+  from. `updatedAt` joined that list with this change: `@updatedAt` moves it, and until
+  something could change a ticket it equalled `createdAt` on every row and said nothing.
+- **Assignment is not ownership, and the gap is deliberate.** Nothing reads `assignedToId`
+  to decide who may *read* a ticket: `GET /api/tickets/:id` still answers any signed-in
+  agent, and `tickets-api-detail.spec.ts` pins that with a test named for it. The day a
+  ticket belongs to the person holding it, that test is what has to change — tracked in
+  the root `CLAUDE.md`'s Known gaps.
+- **`GET /api/agents` is the list this endpoint's input comes from, and the two agree by
+  construction.** Both carry `deletedAt: null`, so the dropdown offers exactly what the
+  `PATCH` accepts. That agreement is not enforced by a type — it is two `WHERE` clauses
+  that happen to match — so there is a spec on each side of it: *"leaves out an account
+  that has been deleted"* in `agents-api.spec.ts` and *"is 400 for an assignee whose
+  account has been deleted"* in `tickets-api-assign.spec.ts`. Delete the filter from the
+  `connect` and only the second goes red, which is the point of having both.
+- **The race that reaches `invalid_assignee` from the UI** is somebody being deleted
+  between the list arriving in the browser and the choice being made. The client cannot
+  normally produce that code, which is why the message under the dropdown is generic
+  rather than naming the person.
+
 ## Error handling
 
 - **Every error answers `{ error: "<snake_case_code>" }`.** In use: `unauthenticated`
   (401), `invalid_webhook_secret` (401), `forbidden` (403), `admin_not_deletable` (403),
   `invalid_body` (400), `invalid_query` (400), `invalid_params` (400),
-  `user_not_found` (404), `ticket_not_found` (404), `email_taken` (409),
-  `internal_error` (500).
+  `invalid_assignee` (400), `user_not_found` (404), `ticket_not_found` (404),
+  `email_taken` (409), `internal_error` (500).
+  **`invalid_assignee` arrived 2026-11-24 with `PATCH /api/tickets/:id` and is the first
+  400 that is not a failed `safeParse`.** The body parsed perfectly; what it named does
+  not exist. It is a 400 rather than a 404 because the missing thing was in the *body* —
+  a 404 on a `PATCH` says the resource being patched is gone, and that one has its own
+  answer on the same route. See **Tickets (assignment)**.
   `invalid_body`, `invalid_query` and `invalid_params` are all 400 and all come from a
   failed `safeParse`; they differ in *where* the caller has to look — a JSON body, the
   query string, or the path itself. `invalid_params` arrived 2026-11-22 with
@@ -833,14 +920,17 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
 ## Structure
 
 - `src/index.ts` — Express app wiring: middleware, mounts, error handler, `listen`
-- `src/users/` — the `/api/users` module: `users.routes.ts` (the router),
-  `create-user.ts` (the field allow-list + the row-writing function shared with
-  `prisma/seed.ts`), `update-user.ts` (the profile/password write behind `PATCH`)
-  and `delete-user.ts` (the soft delete behind `DELETE`)
+- `src/users/` — the module for everything that reads or writes the `user` table:
+  `users.routes.ts` (the admin-only `/api/users` router),
+  `agents.routes.ts` (the `/api/agents` router — behind `requireAuth` alone, which is
+  why it is a second file; see **Module layout**), `create-user.ts` (the field
+  allow-list + the row-writing function shared with `prisma/seed.ts`),
+  `update-user.ts` (the profile/password write behind `PATCH`) and `delete-user.ts`
+  (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
   its request schema and the duplicate guard), `tickets.routes.ts`
-  (`GET /api/tickets` and `GET /api/tickets/:id`, with the sort map, the search
-  filter and the id param schema), `ticket-fields.ts` (all three answer-shape
+  (`GET /api/tickets`, `GET /api/tickets/:id` and `PATCH /api/tickets/:id`, with the
+  sort map, the search filter and both request schemas), `ticket-fields.ts` (all three answer-shape
   allow-lists, together so the one column that may not travel is legible beside
   the two answers that leave it out) and `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is

@@ -24,7 +24,20 @@ import { ticketKeys } from "./query-key";
  * impossible to spell rather than merely forbidden. See `TicketBody.tsx`.
  *
  * `assignedTo` is the relation, not the scalar `assignedToId`, because the page
- * prints a name. It is `null` on every row today: nothing can assign a ticket.
+ * prints a name. **Since 2026-11-24 it can really be set** — `AssigneeSelect`
+ * writes it through `PATCH /api/tickets/:id`, which answers this same shape.
+ * **The reply is thrown away all the same:** `useAssignTicket` invalidates
+ * `ticketKeys.all()`, so the new name reaches this query on a refetch rather
+ * than out of the mutation. The matching shape is what would make a
+ * `setQueryData` here available instead, and that is the trigger the
+ * `queryOptions()` note in `client/CLAUDE.md` is already waiting on. It can
+ * also name somebody whose account has since been deleted: the endpoint applies
+ * no `deletedAt` filter here on purpose, because "Unassigned" would hide the one
+ * thing worth doing about such a ticket.
+ *
+ * `updatedAt` arrived with that same PATCH and could not have come earlier:
+ * until something could change a ticket it equalled `createdAt` on every row,
+ * and a "Last updated" line would have been true by accident.
  */
 export type TicketDetail = {
   id: number;
@@ -37,6 +50,7 @@ export type TicketDetail = {
   senderEmail: string;
   assignedTo: { id: string; name: string } | null;
   createdAt: string;
+  updatedAt: string;
 };
 
 type TicketDetailResponse = {

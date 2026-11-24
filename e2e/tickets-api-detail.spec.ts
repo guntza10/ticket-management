@@ -183,11 +183,14 @@ test.describe("Ticket detail API — what it returns", () => {
     expect(ticket.bodyHtmlSanitized).toBeNull();
   });
 
-  // `assignedTo` can only be proven in the negative, like the category and the
-  // resolved/closed filters before it: nothing in the app can assign a ticket
-  // yet. Saying so is better than an assertion that looks like coverage —
-  // the positive case arrives with the assignment endpoint.
-  test("reports a ticket as unassigned while nothing can assign one", async ({
+  // **This comment read "nothing in the app can assign a ticket yet" until
+  // 2026-11-24**, when `PATCH /api/tickets/:id` arrived and made the positive
+  // case assertable — it is in `tickets-api-assign.spec.ts`, which proves the
+  // relation comes back as `{ id, name }` and that a read afterwards agrees.
+  // What is left here is the other half, and it is still worth its own test:
+  // a ticket the webhook created is in the shared pool, so this endpoint has to
+  // answer `null` rather than omit the key or invent a placeholder.
+  test("reports a ticket nobody has picked up as unassigned", async ({
     request,
   }) => {
     const created = await sendEmailExpectingNewTicket(

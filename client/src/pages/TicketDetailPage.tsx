@@ -1,6 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router";
 import { useTicket } from "@/features/tickets/api/get-ticket";
+import AssigneeSelect from "@/features/tickets/components/AssigneeSelect";
 import CategoryBadge from "@/features/tickets/components/CategoryBadge";
 import StatusBadge from "@/features/tickets/components/StatusBadge";
 import TicketBody from "@/features/tickets/components/TicketBody";
@@ -38,10 +39,15 @@ function isMissingTicket(error: unknown) {
 // One ticket. The first route in the app with a path parameter, and the first
 // consumer anywhere of `bodyHtmlSanitized`.
 //
-// Read-only, like the list and for the same reason: nothing can change a ticket
-// yet. No status control, no assign control — assignment is the next unit, and
-// `updatedAt` is deliberately not in the endpoint's answer because no endpoint
-// can make it differ from `createdAt`.
+// **`AssigneeSelect` is the one thing here that writes** (2026-11-24), which
+// makes this the first page in the app that changes a ticket at all. Everything
+// else is still read-only: there is no status control yet, and nothing can edit
+// a subject or a body — a ticket's text comes from an email and stays as it
+// arrived.
+//
+// The page itself holds no mutation. It reads one query and arranges what came
+// back; the control owns the agent list, the write and the failure message,
+// which is what keeps those three out of here.
 //
 // No `role` on its route in `App.tsx`, same as `/tickets`: working tickets is
 // what an agent is for.
@@ -132,19 +138,27 @@ export default function TicketDetailPage() {
                     </span>
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground">Assigned to</dt>
-                  {/* Every ticket is unassigned today: a complex one goes into
-                      a shared pool any agent can pick up, and the endpoint that
-                      assigns is the next unit. */}
-                  <dd>{ticket.assignedTo?.name ?? "Unassigned"}</dd>
-                </div>
+                {/* Renders its own <dt>/<dd> pair, unlike its three siblings
+                    here, so the visible "Assigned to" can be a real
+                    <label htmlFor> for the dropdown rather than a <dt> with an
+                    sr-only copy of the same words beside it. The reasoning is
+                    in the component. */}
+                <AssigneeSelect ticket={ticket} />
                 <div>
                   <dt className="text-muted-foreground">Received</dt>
                   {/* toLocaleString, not toLocaleDateString as the list uses: a
                       list sorts by day, a single ticket is something somebody
                       wants the time of. */}
                   <dd>{new Date(ticket.createdAt).toLocaleString()}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Last updated</dt>
+                  {/* Worth showing only because something can now change a
+                      ticket: until assignment existed this equalled Received on
+                      every row, and the endpoint deliberately did not send it.
+                      `@updatedAt` in schema.prisma is what moves it, so an
+                      assignment is what this line reports today. */}
+                  <dd>{new Date(ticket.updatedAt).toLocaleString()}</dd>
                 </div>
               </dl>
               <TicketBody ticket={ticket} />
