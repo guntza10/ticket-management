@@ -79,9 +79,25 @@ async function expectTicketShown(page: Page, ticket: TicketResponse) {
   // so this is also the one place in a browser that proves the detail endpoint
   // is the one being read.
   await expect(page.getByText(ticket.body)).toBeVisible();
-  // "Open" as a word, not `open`: the column is a Postgres enum and the
-  // sentence a person reads is `statusLabel`'s job.
-  await expect(page.getByText("Open", { exact: true })).toBeVisible();
+  // **Status and category became dropdowns on 2026-11-26**, and the two badges
+  // above them still carry the same words — so `getByText("Open", { exact })`
+  // is now two elements and a strict-mode violation. These read the controls
+  // instead, which is the stronger claim in any case: it says the visible word
+  // really is each dropdown's *label*, and that the current value is selected
+  // rather than merely offered. That the badges are on screen too is
+  // `TicketDetailPage.test.tsx`'s claim, where both copies are counted.
+  //
+  // "Open", not `open`: the column is a Postgres enum and the sentence a person
+  // reads is `statusLabel`'s job. "Unclassified" is the branch every ticket
+  // this file posts is in — the webhook writes no category — and it is the one
+  // place in a browser that proves the sentinel item is what a `null` column
+  // selects, rather than Radix drawing a blank trigger.
+  await expect(page.getByRole("combobox", { name: "Status" })).toHaveText(
+    "Open",
+  );
+  await expect(page.getByRole("combobox", { name: "Category" })).toHaveText(
+    "Unclassified",
+  );
   // **The assignee is a dropdown since 2026-11-24, and this is the one place in
   // a browser that says so.** Located by role and name, so it fails on a
   // version that printed the name as text: a `<label htmlFor>` pointing at the

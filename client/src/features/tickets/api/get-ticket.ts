@@ -26,7 +26,7 @@ import { ticketKeys } from "./query-key";
  * `assignedTo` is the relation, not the scalar `assignedToId`, because the page
  * prints a name. **Since 2026-11-24 it can really be set** — `AssigneeSelect`
  * writes it through `PATCH /api/tickets/:id`, which answers this same shape.
- * **The reply is thrown away all the same:** `useAssignTicket` invalidates
+ * **The reply is thrown away all the same:** `useUpdateTicket` invalidates
  * `ticketKeys.all()`, so the new name reaches this query on a refetch rather
  * than out of the mutation. The matching shape is what would make a
  * `setQueryData` here available instead, and that is the trigger the

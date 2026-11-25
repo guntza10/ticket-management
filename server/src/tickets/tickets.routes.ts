@@ -7,6 +7,8 @@ import prisma from "../db.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { requireAuth } from "../require-auth.ts";
 import {
+  TICKET_CATEGORIES,
+  TICKET_STATUSES,
   ticketListQuerySchema,
   type TicketSortField,
 } from "../../../core/schemas/tickets.ts";
@@ -278,60 +280,135 @@ router.get("/:id", async (req, res) => {
   res.json({ ticket });
 });
 
-// What a caller may change about a ticket: who is working it, and nothing else
-// yet. One required key, because this route has exactly one field — an empty
-// body is not "change nothing", it is a request with no content, and a 400 says
-// so rather than answering 200 to a no-op.
+// What a caller may change about a ticket: who is working it, where it stands,
+// and what kind of question it is. Nothing else — a subject and a body come
+// from an email and stay as they arrived.
 //
-// **`null` is a value here, not an absence**, which is the opposite of
-// `updateUserSchema`'s blank password. There "no change" had to travel as a
-// missing key because the server hashes whatever it is sent; here the two
-// things a caller can mean are "this person" and "nobody", and nobody is a
-// state the column can hold.
+// **Every key is optional and at least one has to be present.** An empty body
+// is not "change nothing", it is a request with no content, and a 400 says so
+// rather than answering 200 to a write that changed no column and still moved
+// `updatedAt`. That is the same contract the one-field version of this schema
+// had; what widened is how many ways there are to satisfy it.
+//
+// `Object.keys` is sound here because of zod's **absent-key gate**: an absent
+// `.optional()` key is dropped from the output rather than set to `undefined`
+// (zod 4's own optionality notes — "the leading gate is what keeps an absent
+// key absent"), so the parsed object holds exactly the fields the caller sent.
+// It runs on the *output* rather than on `req.body` so that an unknown key,
+// which zod strips, cannot pass for content: `{ "foo": 1 }` is as empty as `{}`.
+//
+// **Two of the three accept `null` and each means something different.**
+// `assignedToId: null` is the shared pool; `category: null` is "nobody has
+// classified this", which is what every ticket arrives as and therefore the
+// state a mis-classification has to be able to go back to. `status` has no
+// `null` at all — the column is `@default(open)` and not nullable, so there is
+// no such state to express.
+//
+// **Absent means "leave it alone"; `null` is a value.** That is the opposite of
+// `updateUserSchema`'s blank password, where "no change" has to travel as a
+// *missing* field because the server hashes whatever it is sent and a second
+// hash of the same string is a different hash. Here the distinction is free,
+// because "nobody" is a state the columns hold. Worth reading both before
+// copying either.
+//
+// **No transition rule on `status`:** any of the three may follow any other, so
+// a closed ticket can be reopened and a mistake can be undone. A state machine
+// was deliberately not built — it would need an `invalid_transition` code and a
+// read of the current status before the write, which is the check-then-act
+// shape the `WHERE` below exists to avoid.
 //
 // **Not in core/**, for the same reason `ticketIdParamSchema` above is not: the
-// client sends an id it was handed by GET /api/agents and validates nothing of
-// its own, so this schema has a reader on one side only — which is that
-// folder's own test for belonging in it. zod also strips every other key, so a
-// body asking for `status` or a new `subject` is ignored rather than refused,
-// the same decision POST /api/users makes about `role`.
-const assignTicketSchema = z.object({
-  assignedToId: z
-    .string()
-    // **The one character Postgres `text` cannot store, refused at the edge.**
-    // U+0000 is a legal JSON string and a legal `z.string()`, so without this
-    // it reached `connect` and the driver threw
-    // `invalid byte sequence for encoding "UTF8": 0x00` — a
-    // `DriverAdapterError`, which is **not** a
-    // `PrismaClientKnownRequestError`, so the catch below did not match, the
-    // rethrow ran, and the route answered `500 internal_error` where it
-    // promises 400 or 404 — logging a driver error per request, with no rate
-    // limit in front of it. Found by `security-reviewer` on 2026-11-24,
-    // measured through the route.
-    //
-    // It is the same shape as `.max(POSTGRES_INT4_MAX)` above: **a schema bound
-    // that is not the column's bound is a 500 waiting in the gap between
-    // them.** So this bound is the column's real one — `text` holds any valid
-    // UTF-8 except this byte — rather than a tighter guess.
-    //
-    // **`z.uuid()` was the tighter guess, and measuring it is what refused
-    // it.** It looks right: `users/create-user.ts` is the only writer of a
-    // `user` row and it uses `crypto.randomUUID()`. But the dev database holds
-    // an account whose id is a 32-character nanoid, written before public
-    // sign-up was disabled (checked 2026-11-24, 7 rows), and `z.uuid()` would
-    // make that person permanently unassignable. An id's *format* is a property
-    // of whoever wrote the row; the NUL byte is a property of the column.
-    //
-    // `.refine` before `.nullable()`, so unassigning never runs the check —
-    // `null` is a value this schema means.
-    .refine((id) => !id.includes("\u0000"), {
-      message: "assignedToId may not contain a NUL byte",
-    })
-    .nullable(),
-});
+// client sends what its dropdowns offer and validates nothing of its own, so
+// this schema has a reader on one side only — which is that folder's own test
+// for belonging in it. The two *enums* it checks against are shared, and that
+// is the half that matters: `TICKET_STATUSES` and `TICKET_CATEGORIES` are the
+// same arrays the dropdowns are built from, so a value the client can offer is
+// a value this route accepts.
+//
+// **It was `assignTicketSchema`, with `assignedToId` required, until
+// 2026-11-26**, and `tickets-api-assign.spec.ts` pinned that a body asking for
+// `status: "closed"` was *ignored* and the ticket stayed open. That spec is now
+// the opposite claim, which is the one visible cost of widening this route
+// rather than adding a second one beside it.
+const updateTicketSchema = z
+  .object({
+    assignedToId: z
+      .string()
+      // **The one character Postgres `text` cannot store, refused at the edge.**
+      // U+0000 is a legal JSON string and a legal `z.string()`, so without this
+      // it reached `connect` and the driver threw
+      // `invalid byte sequence for encoding "UTF8": 0x00` — a
+      // `DriverAdapterError`, which is **not** a
+      // `PrismaClientKnownRequestError`, so the catch below did not match, the
+      // rethrow ran, and the route answered `500 internal_error` where it
+      // promises 400 or 404 — logging a driver error per request, with no rate
+      // limit in front of it. Found by `security-reviewer` on 2026-11-24,
+      // measured through the route.
+      //
+      // It is the same shape as `.max(POSTGRES_INT4_MAX)` above: **a schema bound
+      // that is not the column's bound is a 500 waiting in the gap between
+      // them.** So this bound is the column's real one — `text` holds any valid
+      // UTF-8 except this byte — rather than a tighter guess.
+      //
+      // **`z.uuid()` was the tighter guess, and measuring it is what refused
+      // it.** It looks right: `users/create-user.ts` is the only writer of a
+      // `user` row and it uses `crypto.randomUUID()`. But the dev database holds
+      // an account whose id is a 32-character nanoid, written before public
+      // sign-up was disabled (checked 2026-11-24, 7 rows), and `z.uuid()` would
+      // make that person permanently unassignable. An id's *format* is a property
+      // of whoever wrote the row; the NUL byte is a property of the column.
+      //
+      // `.refine` before `.nullable()`, so unassigning never runs the check —
+      // `null` is a value this schema means. `.optional()` goes last for the
+      // same reason: an absent key is never checked either.
+      .refine((id) => !id.includes("\u0000"), {
+        message: "assignedToId may not contain a NUL byte",
+      })
+      .nullable()
+      .optional(),
+    // No NUL guard on these two, and that is not an omission: a value here has
+    // to be a member of a three-element array before it reaches Postgres, so
+    // the byte that broke `assignedToId` cannot get past `z.enum`. The gap the
+    // other field had was that *any* string parsed.
+    status: z.enum(TICKET_STATUSES).optional(),
+    category: z.enum(TICKET_CATEGORIES).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, {
+    message: "At least one field must be given",
+  });
 
-// Assigning a ticket, and the app's first write to one from a person — every
-// ticket until now was created by the webhook and then never changed.
+/**
+ * What a change to `assignedToId` looks like to Prisma's relation API.
+ *
+ * Three inputs, three different kinds of answer, which is why this is a
+ * function and not a ternary beside `status` and `category`: those two are
+ * column values and can be handed to `data` as they arrive, while an assignee
+ * is written through the relation and so its three cases are `undefined`, an
+ * object that disconnects, and an object that connects.
+ *
+ * `deletedAt: null` rides along on the `connect`, which is the whole
+ * authorization rule for this field: Postgres refuses a soft-deleted account,
+ * rather than a read the handler did a moment earlier and has to trust.
+ */
+function assigneeWrite(assignedToId: string | null | undefined) {
+  if (assignedToId === undefined) return undefined;
+  if (assignedToId === null) return { disconnect: true };
+  return { connect: { id: assignedToId, deletedAt: null } };
+}
+
+// Changing a ticket: its assignee, its status, its category, or any
+// combination of the three in one request. The app's only write to a ticket
+// from a person — everything else about one comes from the email it was made
+// out of.
+//
+// **It stayed one route rather than growing a second.** `PATCH /api/tickets/:id`
+// already answered `TICKET_DETAIL_FIELDS` and already had a key-set spec in
+// front of that answer; a `/status` or `/category` sub-route would have been a
+// second and a third place for the same four refusals (bad id, bad body,
+// missing ticket, no session) to be got wrong independently. The cost is that
+// one body can now ask for three changes and they are not independent — see the
+// single `update` below, which is what keeps them one transaction's worth of
+// work.
 //
 // Behind the same `router.use(requireAuth)` as the two reads above, with no
 // admin check, which is the whole shape of the feature: a complex ticket goes
@@ -358,14 +435,14 @@ router.patch("/:id", async (req, res) => {
     return;
   }
 
-  const parsedBody = assignTicketSchema.safeParse(req.body);
+  const parsedBody = updateTicketSchema.safeParse(req.body);
   if (!parsedBody.success) {
     res.status(400).json({ error: "invalid_body" });
     return;
   }
 
   const id = parsedParams.data.id;
-  const { assignedToId } = parsedBody.data;
+  const { assignedToId, status, category } = parsedBody.data;
 
   try {
     // **One statement, and the rule lives in the WHERE** — the shape
@@ -379,6 +456,18 @@ router.patch("/:id", async (req, res) => {
     // `disconnect: true` rather than `assignedToId: null`, so both directions
     // go through the relation and read as the same kind of change.
     //
+    // **`undefined` is how Prisma spells "leave this column alone"** — it drops
+    // an `undefined` value out of the query it builds — which is the same fact
+    // the list's `where` leans on for "no filter". So the three fields are
+    // written as plain properties and nothing has to translate between "the
+    // caller did not mention this" and "do not touch it". `assignedTo` needs
+    // the extra arm because its two values are objects rather than the column's
+    // own, so the absent case cannot simply be the value itself.
+    //
+    // One `update`, not one per field: three columns in one statement is one
+    // round trip, one `updatedAt` bump and one atomic change, where three would
+    // leave a ticket half-updated if the second failed.
+    //
     // It answers TICKET_DETAIL_FIELDS — the shape the detail page already
     // holds, so this creates no fourth answer shape to put a spec in front of,
     // and the client can drop the answer straight into the cache entry it came
@@ -387,10 +476,9 @@ router.patch("/:id", async (req, res) => {
     const ticket = await prisma.ticket.update({
       where: { id },
       data: {
-        assignedTo:
-          assignedToId === null
-            ? { disconnect: true }
-            : { connect: { id: assignedToId, deletedAt: null } },
+        status,
+        category,
+        assignedTo: assigneeWrite(assignedToId),
       },
       select: TICKET_DETAIL_FIELDS,
     });

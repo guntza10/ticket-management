@@ -243,10 +243,21 @@ test.describe("Assign API — what it writes", () => {
   });
 
   // zod strips what it does not know, the same decision `POST /api/users` makes
-  // about `role` and the webhook makes about `status`. **Ignored, not refused**:
-  // a 400 here would be a different contract, and the pair of assertions below
-  // is what says which one this is.
-  test("ignores a body asking for anything but the assignee", async ({
+  // about `role`. **Ignored, not refused**, as long as the body also carries
+  // something the schema *does* know — a body of nothing but unknown keys
+  // parses to `{}` and is a 400, which
+  // `tickets-api-status-category.spec.ts` owns.
+  //
+  // **This test asserted the opposite about two of these keys until
+  // 2026-11-26**, and the reversal is the one visible cost of widening this
+  // route rather than adding a second one beside it. It was called *"ignores a
+  // body asking for anything but the assignee"* and it pinned that
+  // `status: "closed"` left the ticket `open` — true, and the right thing to
+  // assert, while no endpoint anywhere could change a status. Now one can, and
+  // both of those keys are honoured. What is left of the original claim is
+  // `subject`, which is the key that still may not travel: a ticket's text
+  // comes from an email and nothing in the product edits it.
+  test("writes the three fields it knows and ignores the subject", async ({
     request,
   }) => {
     const email = newInboundEmail("assign-extra-keys");
@@ -263,13 +274,14 @@ test.describe("Assign API — what it writes", () => {
 
     expect(response.status()).toBe(200);
     const { ticket } = await response.json();
+    // All three in one request, which is the only place that combination is
+    // asserted: the status-and-category file pairs those two and never names
+    // an assignee.
     expect(ticket.assignedTo.id).toBe(agentId);
-    // Nothing else moved. `status` is the one that matters most: there is no
-    // endpoint anywhere that may change it yet, and this is the body that would
-    // have been the shortest way to get one by accident.
-    expect(ticket.status).toBe("open");
+    expect(ticket.status).toBe("closed");
+    expect(ticket.category).toBe("refund_request");
+    // The one that did not move, and the reason this test still exists.
     expect(ticket.subject).toBe(email.subject);
-    expect(ticket.category).toBeNull();
   });
 });
 
@@ -358,13 +370,17 @@ test.describe("Assign API — what it refuses", () => {
     });
   }
 
-  // One case per way the body can be wrong, because they are wrong for
-  // different reasons and one schema change can lose either: the key missing
-  // altogether, and the key holding something that is not a user id. `null` is
-  // deliberately *not* here — it is the unassign request, and it has a test of
+  // One case per way *this key* can hold the wrong thing. `null` is
+  // deliberately not here — it is the unassign request, and it has a test of
   // its own above.
+  //
+  // **`{}` left this loop on 2026-11-26**, when the route grew `status` and
+  // `category`: an absent `assignedToId` is no longer a mistake, because a body
+  // changing only the status does not name one. An empty body is still a 400,
+  // for a new reason — nothing at all was asked for — and that case lives in
+  // `tickets-api-status-category.spec.ts`, where the rule that refuses it is
+  // explained.
   for (const [label, body] of [
-    ["no assignedToId at all", {}],
     ["a number", { assignedToId: 5 }],
     ["an object", { assignedToId: {} }],
   ] as const) {
@@ -389,8 +405,8 @@ test.describe("Assign API — what it refuses", () => {
   // is not a `PrismaClientKnownRequestError`, so the route's catch did not
   // match and it answered **`500 internal_error`** with a driver error in the
   // log, repeatable because nothing rate-limits this route. Measured: with the
-  // `.refine` removed from `assignTicketSchema`, this test reads 500 and the
-  // other 23 stay green.
+  // `.refine` removed from `updateTicketSchema` (`assignTicketSchema` as it was
+  // then named), this test reads 500 and the others stay green.
   //
   // It is in its own test rather than in the loop above because the loop is
   // about *shapes* a body can have wrong, and this is about one byte the

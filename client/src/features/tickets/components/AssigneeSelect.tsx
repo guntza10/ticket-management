@@ -6,7 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useAssignTicket } from "../api/assign-ticket";
+import { useUpdateTicket } from "../api/update-ticket";
 import { useAgents, type Agent } from "../api/get-agents";
 import type { TicketDetail } from "../api/get-ticket";
 
@@ -70,7 +70,7 @@ export default function AssigneeSelect({
     mutate,
     isPending: isAssigning,
     isError: hasAssignFailed,
-  } = useAssignTicket(ticket.id);
+  } = useUpdateTicket(ticket.id);
 
   const options = withCurrentAssignee(agents ?? [], ticket.assignedTo);
 
@@ -80,7 +80,10 @@ export default function AssigneeSelect({
     // member — the sentinel above included — becomes "nobody" instead of
     // travelling to the server as an id it would refuse.
     const chosen = options.find((agent) => agent.id === next);
-    mutate(chosen?.id ?? null);
+    // One named field rather than the bare id this used to send:
+    // `useUpdateTicket` writes whichever of three columns it is given, so the
+    // body has to say which one this is.
+    mutate({ assignedToId: chosen?.id ?? null });
   }
 
   return (
@@ -103,7 +106,10 @@ export default function AssigneeSelect({
           // PATCH against a value the first has not finished changing.
           disabled={isLoadingAgents || isAssigning || agentsError !== null}
         >
-          <SelectTrigger id={triggerId} className="w-56">
+          {/* `w-full` since 2026-11-26, matching the two controls above it:
+              the page now gives all three a column of their own, and a
+              fixed `w-56` left this one short of the other two. */}
+          <SelectTrigger id={triggerId} className="w-full">
             {/* No `placeholder`: `value` is never empty — an unassigned ticket
                 selects the sentinel, whose item reads "Unassigned". */}
             <SelectValue />

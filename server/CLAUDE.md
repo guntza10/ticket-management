@@ -426,9 +426,13 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
       write is still the better answer wherever it is available: it is why
       `subjectNormalized` exists and that column is untouched by this.
   - The guard also requires `status: "open"`, so a reply to a resolved ticket should
-    create a new one. **That branch has no test**, because nothing can resolve a ticket
-    yet — no `PATCH` endpoint, and the specs reach the database only over HTTP. Written
-    into the spec file as a comment rather than left as a silent hole.
+    create a new one. **That branch still has no test, and as of 2026-11-26 that is a
+    choice rather than an impossibility.** It had none because nothing could resolve a
+    ticket — no `PATCH` took a status, and the specs reach the database only over HTTP —
+    and the status half of `PATCH /api/tickets/:id` landed that day, so a spec can now
+    post an email, resolve the ticket and post the `Re:` follow-up. It was left out to
+    keep that unit to what was asked for. Still written into the spec file as a comment
+    rather than left as a silent hole; the comment now names what would write it.
 - **`bodyHtml` is sanitised on write, into a second column** (2026-11-21), and the two
   columns are the decision rather than the library. `bodyHtml` keeps exactly what
   arrived; `bodyHtmlSanitized` is what `src/tickets/sanitize-body-html.ts` derives from
@@ -601,16 +605,20 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   - **A native Postgres enum sorts in the order its members are declared**, not
     alphabetically, so `status asc` reads `open → resolved → closed`. That happens to be
     the workflow order; it is not something the route arranges.
-  - **`status` and `category` sort order is not provable at the API layer yet.** The
-    webhook is the only way a spec can create a ticket and it always writes `open` with
-    no category, so the two specs for those columns assert only that the column is
-    accepted. **This line said "it becomes assertable with `PATCH /api/tickets/:id`"
-    until 2026-11-24, when that route arrived and did not deliver it** — it writes one
-    field, `assignedToId`, and deliberately refuses to touch `status`. What would
-    deliver it is the status half of that endpoint, which is the next unit; a classifier
-    is what would deliver the category half. Recorded rather than quietly re-pointed,
-    because a pre-registered trigger that named the wrong endpoint is worth more as
-    evidence than a tidy line.
+  - **`status` and `category` sort order became provable on 2026-11-26 and is still not
+    proven.** The two specs for those columns assert only that the column is *accepted*,
+    because the webhook was the only way to create a ticket and it always writes `open`
+    with no category — so the test database held no `resolved` ticket and no categorised
+    one. The status *and* category halves of `PATCH /api/tickets/:id` landed that day, so
+    a spec can now make three tickets in three states, narrow to them with
+    `?search=<token>` and read the order back. It was left out to keep that unit to what
+    was asked for.
+  - **The trigger that said this is worth keeping, because it named the wrong endpoint
+    twice.** It first read "it becomes assertable with `PATCH /api/tickets/:id`"; that
+    route arrived on 2026-11-24 writing one field and refusing to touch a status, so the
+    line was re-pointed at "the status half of that endpoint, which is the next unit".
+    That one was right. A trigger is worth more as a record of what was predicted than as
+    a tidy line, which is why both wrong aims are still here.
 - **Nothing indexes any sortable column**, by the same rule as the other Ticket columns —
   the trigger is a measured slow query or pagination, not the first `ORDER BY`. There are
   five of them now rather than one, which does not change the rule but is worth knowing
@@ -678,10 +686,13 @@ different question, so OR-ing them would widen rather than narrow.
   test database: `?status=resolved` is proven by the created ticket being **absent**, and
   the category filter the same way. Verified positively by hand against the dev database,
   which `prisma/seed-tickets.ts` fills with all three statuses and all three categories.
-  **Unchanged by `PATCH /api/tickets/:id` (2026-11-24), which this line used to name as
-  what would fix it** — see the matching note under **Tickets (the list)**. That route
-  writes an assignee and nothing else, so the status half of it is still what would make
-  these assertable.
+  **`PATCH /api/tickets/:id` grew both halves on 2026-11-26, so this is now fixable and
+  not fixed** — see the matching note under **Tickets (the list)**. A spec can resolve a
+  ticket it created and then prove `?status=resolved` *finds* it, instead of only proving
+  that `?status=resolved` does not find an open one. The negative assertions stay correct
+  either way; what they cannot catch is a filter that matches nothing at all.
+  (This line read "unchanged by `PATCH /api/tickets/:id` (2026-11-24), which this line
+  used to name as what would fix it" — that route wrote an assignee and nothing else.)
 - **No index on anything filtered**, unchanged by this and for a sharper reason than
   before: `ILIKE '%term%'` cannot use a btree index at all, so the `createdAt` index that
   lands with pagination would do nothing for the search. Trigram (`pg_trgm`) is the
@@ -787,21 +798,60 @@ person.** Every ticket before it was created by the webhook and then never chang
 is why this is also the first route anywhere in the app that a plain agent can use to
 *change* something.
 
-- **It takes one field and `null` is a value it means.** `assignTicketSchema` is
-  `z.object({ assignedToId: z.string().nullable() })`, and the key is **required**: a body
-  with no `assignedToId` is `400 invalid_body`, because this endpoint has only the one
-  field and an empty body is an instruction with no content. That is the opposite of
-  `updateUserSchema`'s password, where "leave it alone" has to travel as an *absent*
-  field — worth knowing before copying either one, and the difference is that hashing
-  makes "the same value resent" undetectable while "nobody" is a state the column holds.
+**It took one field until 2026-11-26** and takes three now — `assignedToId`, `status`,
+`category`. The section is kept under this heading rather than split, because the route,
+the guard, the `WHERE` and the two error codes below are all unchanged by that; what
+changed is the schema and the `data` object.
+
+- **Three optional fields, and at least one must be present.** `updateTicketSchema`
+  (`assignTicketSchema` until 2026-11-26) carries the `.refine` that counts the keys, so
+  `{}` is still `400 invalid_body` — an empty body is an instruction with no content, and
+  without that rule it would be a 200 that changed no column and still moved `updatedAt`.
+  The count is taken of the **parsed** body rather than of `req.body`, because zod strips
+  what it does not know: ask the raw body and `{ "foo": 1 }` passes for content.
+  - That counting is sound because of zod's **absent-key gate** — an absent `.optional()`
+    key is dropped from the output rather than set to `undefined`. It is a documented
+    rule rather than an obvious one, which is why the schema's comment names it.
+- **Absent means "leave it alone"; `null` is a value.** Two of the three accept `null` and
+  each means something: `assignedToId: null` is the shared pool, `category: null` is "not
+  classified", which is what every ticket arrives as and therefore the state a
+  mis-classification has to go back to. `status` has no `null` because the column is
+  `@default(open)` and not nullable.
+  - **That is the exact opposite of `updateUserSchema`'s password**, where "leave it
+    alone" has to travel as an *absent* field because the server hashes whatever it is
+    sent and a second hash of the same string is a different hash. Worth reading both
+    before copying either; the difference is that "nobody" and "unclassified" are states
+    the columns hold, and "the same password" is not a thing a hash can express.
+- **`undefined` is how Prisma spells "do not touch this column"** — it drops an
+  `undefined` value out of the query it builds — so the three fields are written as plain
+  properties of one `data` object and nothing translates between "not mentioned" and "no
+  change". Same fact the list's `where` leans on for "no filter". `assignedTo` needs
+  `assigneeWrite()` beside them only because its two real values are relation *objects*,
+  so its absent case cannot be the value itself.
+  - One `update`, not one per field: three columns in one statement is one round trip,
+    one `updatedAt` bump and one atomic change.
+  - **Do not turn on `strictUndefinedChecks`** without revisiting this handler: that
+    preview feature makes an explicit `undefined` throw instead of being dropped, which
+    is the whole mechanism here.
+- **No transition rule on `status`.** Any of the three may follow any other, so a ticket
+  closed by mistake can be reopened. A state machine would need an `invalid_transition`
+  code and a read of the current status before the write — the check-then-act shape the
+  `WHERE` below exists to avoid. `tickets-api-status-category.spec.ts` pins it with a test
+  called *"reopens a closed ticket"*, so the day somebody builds one, that test is what
+  has to change rather than one that quietly goes on passing for a new reason.
 - **The schema is not in `core/`**, like `ticketIdParamSchema` and unlike
-  `ticketListQuerySchema`: the client sends an id `GET /api/agents` handed it and
-  validates nothing of its own, so there is a reader on one side only.
-- **zod strips the rest, so `status` and `subject` are ignored rather than refused** — the
-  same decision `POST /api/users` makes about `role`. `tickets-api-assign.spec.ts` pins it
-  with a body asking for `status: "closed"` and asserting the ticket is still `open`,
-  which matters more here than usual: there is no endpoint anywhere that may change a
-  status yet, and this body is the shortest way to get one by accident.
+  `ticketListQuerySchema`: the client sends what its dropdowns offer and validates nothing
+  of its own, so there is a reader on one side only. The two **enums** it checks against
+  *are* shared — `TICKET_STATUSES` and `TICKET_CATEGORIES` are the same arrays the
+  dropdowns are built from — which is what stops the client offering a value this route
+  would refuse.
+- **zod still strips the rest, so `subject` is ignored rather than refused** — the same
+  decision `POST /api/users` makes about `role`. **That list read "`status` and `subject`"
+  until 2026-11-26**, and `tickets-api-assign.spec.ts` pinned a body asking for
+  `status: "closed"` leaving the ticket `open`. That spec now asserts the opposite, which
+  is the one visible cost of widening this route rather than adding a second one beside
+  it. `subject` is what is left: a ticket's text comes from an email and nothing in the
+  product edits it.
 - **One statement, and the rules live in the `WHERE`** — the shape `delete-user.ts` uses.
   `connect: { id: assignedToId, deletedAt: null }` puts a non-unique filter beside the
   unique one, so *Postgres* refuses a soft-deleted account; `disconnect: true` is the
@@ -948,7 +998,9 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
   its request schema and the duplicate guard), `tickets.routes.ts`
   (`GET /api/tickets`, `GET /api/tickets/:id` and `PATCH /api/tickets/:id`, with the
-  sort map, the search filter and both request schemas), `ticket-fields.ts` (all three answer-shape
+  sort map, the search filter, the two request schemas it defines — the path param
+  and the PATCH body, the list's query schema being `core/`'s — and `assigneeWrite`),
+  `ticket-fields.ts` (all three answer-shape
   allow-lists, together so the one column that may not travel is legible beside
   the two answers that leave it out) and `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is

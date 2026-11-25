@@ -100,10 +100,17 @@ export function patchTicket(
 /**
  * Hands a ticket to somebody, or puts it back in the shared pool with `null`.
  *
- * The typed half of `patchTicket` above, and the only body the app itself ever
- * sends. `null` is a value the caller means rather than a field left out — the
- * schema requires the key — so it is spelled as an argument and not as an
- * absence.
+ * One typed half of `patchTicket` above. `null` is a value the caller means
+ * rather than a field left out, so it is spelled as an argument and not as an
+ * absence — and that is still the distinction the endpoint draws, even though
+ * **the key stopped being required on 2026-11-26**: a body changing only the
+ * status names no assignee at all, while `{ assignedToId: null }` asks for the
+ * shared pool.
+ *
+ * It is no longer the only body the app sends, which is why there is no
+ * matching `updateStatus` helper beside it: the status and category specs pass
+ * their bodies to `patchTicket` directly, because half of what they assert is
+ * about bodies carrying more than one field.
  */
 export function assignTicket(
   request: APIRequestContext,

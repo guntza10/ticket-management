@@ -63,7 +63,7 @@ unfinished half named on the line itself
       step did not ask for — a search over `subject`, `senderName` and `senderEmail`,
       case-insensitive, with LIKE wildcards escaped. All three AND together
 - [x] Implement get ticket API endpoint
-- [~] Implement update ticket API endpoint (change status, assign agent) — **assigning
+- [x] Implement update ticket API endpoint (change status, assign agent) — **assigning
       done** 2026-11-24: `PATCH /api/tickets/:id` taking one field, `assignedToId`, with
       `null` meaning the shared pool, behind `requireAuth` alone so an agent can pick up
       their own work. It answers `TICKET_DETAIL_FIELDS` rather than a fourth shape, and
@@ -71,7 +71,15 @@ unfinished half named on the line itself
       `connect` carries `deletedAt: null`, so Postgres refuses them. It came with
       **`GET /api/agents`** (not in the course's list), the id-and-name list the dropdown
       is built from, because `GET /api/users` is admin-only and paginated.
-      **Changing the status is the unfinished half** and is the next unit
+      **The other half landed 2026-11-26**: the same route now takes `status` and
+      `category` too, every key optional with at least one required, so `{}` is still a
+      400. Any status may follow any other — no transition rule, deliberately — and
+      `category: null` clears the column. The course's own version of this step
+      (`db29af6`) makes every key optional and accepts an empty body; ours refuses one
+- [x] Add the status and category controls to the ticket detail page — **[ours]**, the
+      same kind of extra as the assignee line below: 2026-11-26, `StatusSelect` and
+      `CategorySelect` in one file with a shared non-exported `TicketFieldSelect`, in a
+      column of their own beside the assignee. The two read-only badges stay above them
 - [x] Add the assignee control to the ticket detail page — **[ours]**, not a course line:
       the step above is an endpoint, and the dropdown that calls it landed with it on
       2026-11-24. `AssigneeSelect` in `features/tickets/components/`, a Radix Select

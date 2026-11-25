@@ -118,8 +118,15 @@ describe("TicketDetailPage", () => {
     // are not six behaviours, they are one render, and six tests of it would go
     // red together and say the same thing six times.
     expect(await screen.findByText(TICKET.subject)).toBeVisible();
-    expect(screen.getByText("Open")).toBeVisible();
-    expect(screen.getByText("Refund Request")).toBeVisible();
+    // **Status and category each appear twice since 2026-11-26, on purpose** —
+    // once as the badge the ticket list also draws, once inside the dropdown
+    // that writes — so these are `getAllByText`, and the count is part of the
+    // claim rather than a way round an ambiguous query: remove either the
+    // badges or the controls and this goes red instead of leaving a page that
+    // quietly stopped offering one of them. The two can never disagree, since
+    // both read the same `ticket`.
+    expect(screen.getAllByText("Open")).toHaveLength(2);
+    expect(screen.getAllByText("Refund Request")).toHaveLength(2);
     expect(screen.getByText(/Ana Ruiz/)).toBeVisible();
     expect(screen.getByText(/ana\.ruiz@example\.com/)).toBeVisible();
     expect(screen.getByText(/The total does not match my order/)).toBeVisible();
@@ -138,6 +145,29 @@ describe("TicketDetailPage", () => {
     expect(
       await screen.findByRole("combobox", { name: "Assigned to" }),
     ).toHaveTextContent("Unassigned");
+  });
+
+  it("puts the status and category controls on the page, holding this ticket", async () => {
+    respondWith(TICKET);
+
+    renderDetailPage();
+
+    // The page's half of changing a ticket, and all of it: that both controls
+    // are here, are told apart by name, and were handed *this* ticket rather
+    // than a default. **What they decide is their own test** — the label maps,
+    // the "Unclassified" option, and what a click sends.
+    //
+    // Located by role and name, so the visible words really are each
+    // dropdown's label rather than text sitting beside it. That is a stronger
+    // claim than the badge assertions above, which only prove the words are on
+    // the page somewhere — and it is the assertion that fails if the two labels
+    // are ever swapped.
+    expect(
+      await screen.findByRole("combobox", { name: "Status" }),
+    ).toHaveTextContent("Open");
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveTextContent(
+      "Refund Request",
+    );
   });
 
   it("draws Received and Last updated from their own fields", async () => {

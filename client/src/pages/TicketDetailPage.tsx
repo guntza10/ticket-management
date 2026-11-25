@@ -4,6 +4,10 @@ import { useTicket } from "@/features/tickets/api/get-ticket";
 import AssigneeSelect from "@/features/tickets/components/AssigneeSelect";
 import CategoryBadge from "@/features/tickets/components/CategoryBadge";
 import StatusBadge from "@/features/tickets/components/StatusBadge";
+import {
+  CategorySelect,
+  StatusSelect,
+} from "@/features/tickets/components/StatusAndCategorySelects";
 import TicketBody from "@/features/tickets/components/TicketBody";
 import { ticketListLink } from "@/features/tickets/detail-link";
 import { responseStatus } from "@/lib/api";
@@ -31,6 +35,23 @@ import { Skeleton } from "@/components/ui/skeleton";
  * claim: without it the branch reads as two status codes somebody happened to
  * group, and the next person adds a third.
  */
+/**
+ * The two class strings the loading card and the loaded card **must** agree on.
+ *
+ * Hoisted out of the JSX on 2026-11-26 (`clean-code-reviewer`), and the reason
+ * is this repo's own trigger from **Surveying for candidates** — *"two or more
+ * places that must agree on a shape, with nothing enforcing it"*. The skeleton's
+ * whole job is that nothing moves when the data arrives, so a column width
+ * changed in one branch and forgotten in the other produces exactly the jump it
+ * exists to prevent. The comment above the skeleton claimed it used "the same
+ * grid"; it was the same only because two literals happened to match.
+ *
+ * Full class names, not built by concatenation, so Tailwind v4 still sees them
+ * in the source and does not purge them.
+ */
+const FIELD_GRID = "grid gap-6 sm:grid-cols-[minmax(0,20rem)_16rem]";
+const MESSAGE_BLOCK = "space-y-2 border-t pt-4";
+
 function isMissingTicket(error: unknown) {
   const status = responseStatus(error);
   return status === 400 || status === 404;
@@ -39,15 +60,18 @@ function isMissingTicket(error: unknown) {
 // One ticket. The first route in the app with a path parameter, and the first
 // consumer anywhere of `bodyHtmlSanitized`.
 //
-// **`AssigneeSelect` is the one thing here that writes** (2026-11-24), which
-// makes this the first page in the app that changes a ticket at all. Everything
-// else is still read-only: there is no status control yet, and nothing can edit
-// a subject or a body — a ticket's text comes from an email and stays as it
-// arrived.
+// **Three controls here write** — `StatusSelect`, `CategorySelect` and
+// `AssigneeSelect`, all through `PATCH /api/tickets/:id` — which makes this the
+// only page in the app that changes a ticket. Everything else about one stays
+// read-only, and not for want of an endpoint: a subject and a body come from an
+// email and the product has no reason to let anybody edit them.
 //
-// The page itself holds no mutation. It reads one query and arranges what came
-// back; the control owns the agent list, the write and the failure message,
-// which is what keeps those three out of here.
+// The page itself holds no mutation and knows nothing about the three writes.
+// It reads one query and arranges what came back; each control owns its own
+// `useUpdateTicket`, its own disabled state and its own failure message, which
+// is what keeps three mutations' worth of state out of here. The cost of one
+// hook call per control is that three failures are reported separately — which
+// is the behaviour wanted, since they are three different writes.
 //
 // No `role` on its route in `App.tsx`, same as `/tickets`: working tickets is
 // what an agent is for.
@@ -92,9 +116,13 @@ export default function TicketDetailPage() {
         )}
         {isPending && (
           /* A skeleton rather than a spinner because the layout is known, and
-             shaped like what arrives: one line of heading, two badges, three
-             lines of metadata, a block of message. A skeleton whose shape does
-             not match what replaces it is a spinner that also shifts the page. */
+             shaped like what arrives: one line of heading, two badges, two
+             columns of fields — three lines on the left, three controls on the
+             right — then the labelled message. A skeleton whose shape does not
+             match what replaces it is a spinner that also shifts the page,
+             which is why both branches read `FIELD_GRID` and `MESSAGE_BLOCK`
+             rather than each spelling the same classes out. See those consts
+             for why that stopped being a matter of remembering. */
           <Card>
             <CardHeader>
               <Skeleton className="h-6 w-80" />
@@ -104,12 +132,31 @@ export default function TicketDetailPage() {
                 <Skeleton className="h-5 w-16" />
                 <Skeleton className="h-5 w-28" />
               </div>
-              <div className="space-y-2">
-                <Skeleton className="h-4 w-64" />
-                <Skeleton className="h-4 w-40" />
-                <Skeleton className="h-4 w-52" />
+              <div className={FIELD_GRID}>
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-64" />
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-4 w-52" />
+                </div>
+                {/* A label *and* a trigger per control, which is what actually
+                    arrives — three bare blocks would leave this column shorter
+                    than the loaded one and move the message up. `h-8` is
+                    `SelectTrigger`'s own height at its default size
+                    (`data-[size=default]:h-8` in `ui/select.tsx`), read from
+                    there rather than guessed. */}
+                <div className="space-y-3">
+                  {[0, 1, 2].map((row) => (
+                    <div key={row} className="space-y-1">
+                      <Skeleton className="h-4 w-20" />
+                      <Skeleton className="h-8 w-full" />
+                    </div>
+                  ))}
+                </div>
               </div>
-              <Skeleton className="h-24 w-full" />
+              <div className={MESSAGE_BLOCK}>
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-24 w-full" />
+              </div>
             </CardContent>
           </Card>
         )}
@@ -127,41 +174,102 @@ export default function TicketDetailPage() {
                 <StatusBadge status={ticket.status} />
                 <CategoryBadge category={ticket.category} />
               </div>
-              <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">From</dt>
-                  <dd>
-                    {ticket.senderName}
-                    <span className="text-muted-foreground">
-                      {" "}
-                      ({ticket.senderEmail})
-                    </span>
-                  </dd>
-                </div>
-                {/* Renders its own <dt>/<dd> pair, unlike its three siblings
-                    here, so the visible "Assigned to" can be a real
-                    <label htmlFor> for the dropdown rather than a <dt> with an
-                    sr-only copy of the same words beside it. The reasoning is
-                    in the component. */}
-                <AssigneeSelect ticket={ticket} />
-                <div>
-                  <dt className="text-muted-foreground">Received</dt>
-                  {/* toLocaleString, not toLocaleDateString as the list uses: a
-                      list sorts by day, a single ticket is something somebody
-                      wants the time of. */}
-                  <dd>{new Date(ticket.createdAt).toLocaleString()}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Last updated</dt>
-                  {/* Worth showing only because something can now change a
-                      ticket: until assignment existed this equalled Received on
-                      every row, and the endpoint deliberately did not send it.
-                      `@updatedAt` in schema.prisma is what moves it, so an
-                      assignment is what this line reports today. */}
-                  <dd>{new Date(ticket.updatedAt).toLocaleString()}</dd>
-                </div>
-              </dl>
-              <TicketBody ticket={ticket} />
+              {/* **Two lists side by side, split by who writes them.** The
+                  left one is what nobody here can change — the sender came off
+                  an email and the two timestamps are the database's. The right
+                  one is every field staff decide, and all three of them write
+                  through the same `PATCH /api/tickets/:id`.
+
+                  They were one `sm:grid-cols-2` list until 2026-11-26, which
+                  filled row by row and so dealt the six fields out as
+                  From/Status, Category/Assigned to, Received/Last updated —
+                  three rows each mixing a fact with a control, and no column
+                  that meant anything. Two lists is also the honest markup: a
+                  `<dl>` is a set of term/value pairs, and these are two sets.
+
+                  `content-start` on both, or the shorter list stretches its
+                  rows to match the taller one and the labels stop lining up.
+                  The controls column is a fixed `16rem` rather than half the
+                  card, because a dropdown that wide reads as an input somebody
+                  types into.
+
+                  **The left track is `minmax(0, 20rem)` and not `1fr`, which
+                  is the whole difference between these two sitting beside each
+                  other and sitting at opposite ends of the card.** `1fr` takes
+                  every pixel the controls do not, so on a `max-w-4xl` card it
+                  grew to about 520px around text that needs roughly 320 — and
+                  the leftover appeared as a gulf *between* the two lists rather
+                  than as margin after them. Fixed at `20rem` the spare width
+                  lands at the right edge, where it reads as the card being
+                  wider than its contents. `minmax(0, …)` rather than a bare
+                  `20rem` so the track may still shrink: at the `sm` breakpoint
+                  itself `20rem + 16rem + gap` is wider than the card. */}
+              <div className={FIELD_GRID}>
+                <dl className="grid content-start gap-2 text-sm">
+                  <div>
+                    <dt className="text-muted-foreground">From</dt>
+                    <dd>
+                      {ticket.senderName}
+                      <span className="text-muted-foreground">
+                        {" "}
+                        ({ticket.senderEmail})
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Received</dt>
+                    {/* toLocaleString, not toLocaleDateString as the list uses:
+                        a list sorts by day, a single ticket is something
+                        somebody wants the time of. */}
+                    <dd>{new Date(ticket.createdAt).toLocaleString()}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Last updated</dt>
+                    {/* Worth showing only because something can now change a
+                        ticket: until assignment existed this equalled Received
+                        on every row, and the endpoint deliberately did not send
+                        it. `@updatedAt` in schema.prisma is what moves it. */}
+                    <dd>{new Date(ticket.updatedAt).toLocaleString()}</dd>
+                  </div>
+                </dl>
+                {/* Each of the three renders its own <dt>/<dd> pair — unlike
+                    the three plain ones beside them — so the visible word can
+                    be a real <label htmlFor> for the dropdown rather than a
+                    <dt> with an sr-only copy of the same words next to it. The
+                    reasoning is in the components.
+
+                    Status and Category repeat what the two badges above already
+                    say, which is a cost taken on purpose: the badges are what
+                    the row in the list looks like and are worth keeping where
+                    the eye lands, while a dropdown is what the hand reaches for.
+                    The two cannot disagree — both read the same `ticket`. */}
+                <dl className="grid content-start gap-3 text-sm">
+                  <StatusSelect ticket={ticket} />
+                  <CategorySelect ticket={ticket} />
+                  <AssigneeSelect ticket={ticket} />
+                </dl>
+              </div>
+              {/* **The body gets a label, because a wall of someone else's
+                  prose under nothing at all does not say what it is.** The rule
+                  above it is doing the same work: it separates the message from
+                  the fields describing it.
+
+                  **Deliberately a `<p>` and not an `<h2>`.** `CardTitle`
+                  renders a `div`, so a heading here would be the *only* heading
+                  on the page — a screen reader's heading list would offer
+                  "Message" and not the ticket's subject, which is worse than
+                  offering nothing. It becomes an `<h2>` on the day the
+                  `CardTitle` row in the root CLAUDE.md's Known gaps is taken.
+
+                  It also happens to be the first half of a remedy recorded in
+                  that same table: a body that can fill its own card may still
+                  pass itself off as app chrome, and a label *outside* the
+                  contained element is something nothing inside can paint over.
+                  The half still owed there is naming the sender beside it. */}
+              <div className={MESSAGE_BLOCK}>
+                <p className="text-muted-foreground text-sm">Message</p>
+                <TicketBody ticket={ticket} />
+              </div>
             </CardContent>
           </Card>
         )}
