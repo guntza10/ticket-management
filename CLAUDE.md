@@ -8,6 +8,12 @@ resolve tickets; admins additionally manage agent accounts and roles. Monorepo v
 **Per-workspace conventions live in [`client/CLAUDE.md`](client/CLAUDE.md) and
 [`server/CLAUDE.md`](server/CLAUDE.md).** This file holds the shared, monorepo-level rules.
 
+**This repo runs step 4 of the loop reduced — see [Practice mode](#practice-mode--what-this-repo-actually-runs).**
+It is practice and learning, never deployed, so four things are deliberately skipped and
+one of them (a three-line **Status** entry) is contradicted by every long entry sitting
+below it. Read that section before step 4, not after. The pointer is up here because the
+section is 700 lines down and a rule nobody reaches is not a rule.
+
 ## Domain
 
 - **Roles:** `admin` (manage users + everything an agent can do) · `agent` (work tickets).
@@ -219,7 +225,8 @@ branches; `HomePage` is a whole page and has none.
 **Prove a new test can fail.** Break the code it guards, watch that one test go red,
 restore. A test written against already-passing code can assert nothing at all and nobody
 finds out — which is exactly how `route-protection.spec.ts` ended up checking for a
-sentence the page no longer had.
+sentence the page no longer had. **In this repo that is reduced to bug fixes
+only** — see **Practice mode** under the loop, which also says what that gives up.
 
 **Running them:** before proposing a commit that touched `client/`, run
 `npm run test:client`. Run `npm run test:e2e` when the change could affect a flow a user
@@ -678,7 +685,69 @@ and waiting for them is what pushed the code review too late.
 **A "shape check" is not a step of its own.** Reading what was created and where it was
 put is the first thing step 3's ordering hands you.
 
+### Practice mode — what this repo actually runs
+
+**The five steps above are the full definition and they stay that way.** They are the
+thing being tried out here so it can be lifted into the next project, and a reduction
+made for this repo's circumstances must not be edited into them — otherwise what gets
+lifted is the reduction.
+
+This repo is practice and learning: never deployed, no real users, no real data, and its
+point is the next lesson rather than the artifact. So **step 4 runs reduced here**. Each
+line says what is given up, because a reduction with no cost stated is indistinguishable
+from having forgotten the step.
+
+- **Prove a test can fail — bug fixes only.** The full rule is every new test (see
+  **Which test a change needs**). It is kept for a bug fix because there the proof is not
+  about the test at all: one that passes *before* the fix means the cause was
+  misdiagnosed, which nothing else reports. **Given up:** a new spec that asserts nothing
+  can ship unnoticed, which is how `route-protection.spec.ts` went wrong. Affordable
+  because that spec was broken by a *later* commit rather than born empty — a new
+  assertion is written while its subject is on screen.
+- **A Status entry is about three lines** — what was built, which endpoints, what was
+  deliberately left out — not the thirty that the entries above run to. Reasoning worth
+  keeping goes into **Known gaps**, which has a trigger column and is the section that
+  actually gets reread. **Given up:** the narrative of why each decision went the way it
+  did. **New entries only** — the existing ones are not rewritten, since prose nobody
+  rereads is not worth a commit in either direction.
+- **Do not wait on the reviewers.** They are read-only and need nobody present. Once
+  every writer has finished — the ordering inside step 4 is unchanged and still matters
+  for the reason recorded there — start them and go on to the next lesson; read the
+  findings on the way back. **Given up: nothing.** It is the same work, just not held in
+  front of a person.
+- **`mattpocock-skills:code-review` when the unit edited a `.md` file**, rather than
+  every unit. Both of its axes read prose — whether a documented standard was rewritten
+  to permit the change, and whether the change matches the approved plan — so a unit that
+  touched no `.md` and had no plan file gives it little to read. **Given up:** the case
+  where code drifted from a standard that nobody edited. `clean-code-reviewer` is **not**
+  reduced: it is the one that reads the TypeScript, and reading the code is the point of
+  the exercise.
+
+**Deliberately not reduced:** which tests a change needs (the table stands — an endpoint
+still gets an API spec), the step 3 code list, and the ordering of step 4. The first is
+what makes the code safe to keep changing across sessions; the second and third are where
+the learning is.
+
+**There is no switch and nothing to type.** The mode is a property of the repo, not of a
+session: this file is loaded only by work inside `ticket-management/`, so these
+reductions reach exactly here while the numbered steps travel on their own.
+
+**Say which reductions are in force before starting step 4** — one line naming the ones
+being skipped on this unit. Not ceremony: this section sits 700 lines into the file and
+the **Status** rule is contradicted by the fifteen long entries under it, so the realistic
+failure is quietly reverting to the full step rather than arguing with it. A line the user
+can see is the only thing that makes the slip catchable while it matters. It is also the
+cheapest place for the user to correct the reading — "practice mode" typed in the step 4
+request outranks anything inferred from this file.
+
+**What would end practice mode:** this repo being deployed, or gaining a user who is not
+its author.
+
 ## Status
+
+**New entries are about three lines** — what was built, which endpoints, what was
+deliberately left out. The long ones below predate that rule (see **Practice mode**) and
+are left as they are; reasoning worth keeping goes to **Known gaps**.
 
 - ✅ **Phase 1** — monorepo skeleton; client + server run.
 - ✅ **Server** — Prisma + PostgreSQL; better-auth (email/password, DB sessions, roles, admin seed); CORS for the SPA.
