@@ -86,4 +86,84 @@ describe("ticketKeys", () => {
       queryClient.getQueryState(ticketKeys.detail("427"))?.isInvalidated,
     ).toBe(false);
   });
+  /**
+   * **The thread is a third class of key, and a mutation on the ticket reaches
+   * it.** `useUpdateTicket` invalidates `all()`, which has to clear the thread
+   * too — not because posting a reply does (it invalidates the narrower key
+   * instead), but because a status change could one day mean something to the
+   * conversation and `all()` is the key that promises to reach everything.
+   */
+  it("puts a ticket's thread underneath that key too", async () => {
+    const queryClient = new QueryClient();
+
+    queryClient.setQueryData(ticketKeys.replies("427"), []);
+
+    await queryClient.invalidateQueries({ queryKey: ticketKeys.all() });
+
+    expect(
+      queryClient.getQueryState(ticketKeys.replies("427"))?.isInvalidated,
+    ).toBe(true);
+  });
+
+  /**
+   * **The case that makes `useCreateReply` safe.** That hook invalidates
+   * `replies(id)` rather than `all()`, deliberately: posting a reply writes no
+   * column on the `ticket` row, so refetching the lists and the detail would be
+   * asking for data that provably did not change. What has to be true for that
+   * to be correct is that the narrow key reaches the thread and nothing else.
+   */
+  it("leaves the lists and a ticket's own page alone when only its thread is invalidated", async () => {
+    const listQuery = {
+      sortBy: "createdAt",
+      sortOrder: "desc",
+      page: 1,
+    } as const;
+    const queryClient = new QueryClient();
+
+    queryClient.setQueryData(ticketKeys.list(listQuery), []);
+    queryClient.setQueryData(ticketKeys.detail("427"), {});
+    queryClient.setQueryData(ticketKeys.replies("427"), []);
+
+    await queryClient.invalidateQueries({
+      queryKey: ticketKeys.replies("427"),
+    });
+
+    expect(
+      queryClient.getQueryState(ticketKeys.replies("427"))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(ticketKeys.list(listQuery))?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState(ticketKeys.detail("427"))?.isInvalidated,
+    ).toBe(false);
+  });
+  /**
+   * **The only assertion here that depends on where `replies` sits in the
+   * hierarchy.** `invalidateQueries` matches a key by prefix *downward* only, so
+   * invalidating a child never reaches its parent — which means spelling the
+   * thread as `[...detail(id), "replies"]`, or dropping the `"replies"`
+   * segment, leaves every other case in this file green. This one goes red
+   * under the nested spelling, because then invalidating a ticket's own page
+   * would drag its thread along with it.
+   *
+   * Nothing in the app invalidates `detail(id)` today — every caller uses
+   * `all()` or `replies(id)` — so this is a forward-looking guard rather than a
+   * live one. It is here because the alternative is a hierarchy nothing checks.
+   */
+  it("leaves a ticket's thread alone when only its own page is invalidated", async () => {
+    const queryClient = new QueryClient();
+
+    queryClient.setQueryData(ticketKeys.detail("427"), {});
+    queryClient.setQueryData(ticketKeys.replies("427"), []);
+
+    await queryClient.invalidateQueries({ queryKey: ticketKeys.detail("427") });
+
+    expect(
+      queryClient.getQueryState(ticketKeys.detail("427"))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(ticketKeys.replies("427"))?.isInvalidated,
+    ).toBe(false);
+  });
 });

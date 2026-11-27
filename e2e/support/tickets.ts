@@ -1,9 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 import { API_URL } from "./auth";
-import {
-  newInboundEmail,
-  sendEmailExpectingNewTicket,
-} from "./inbound-email";
+import { newInboundEmail, sendEmailExpectingNewTicket } from "./inbound-email";
 
 export const TICKETS_URL = `${API_URL}/api/tickets`;
 
@@ -79,6 +76,91 @@ export const ALLOWED_TICKET_DETAIL_FIELDS = [
   "subject",
   "updatedAt",
 ];
+
+/**
+ * Exactly the fields both reply routes select, hand-written and sorted — the
+ * same rule the two arrays above follow, and for the same reason: a spec that
+ * read `REPLY_FIELDS` could never notice the server reading the wrong one.
+ *
+ * **The fourth answer shape, and the first here that is not a ticket.** The
+ * three arrays above cover the list, the webhook's echo and the detail (which
+ * `PATCH` shares), and `server/src/tickets/ticket-fields.ts` warns twice that a
+ * fourth inherits none of them. This array is what stands in front of it, for
+ * both `GET` and `POST /api/tickets/:id/replies`.
+ *
+ * What is *absent* is the point again. `ticketId` is out — the caller named the
+ * ticket in the path, so echoing it back is one more field that could disagree
+ * with the request. `authorId` is out because `author` is the relation hop, and
+ * that hop carries **`name` alone** where `assignedTo` carries `{ id, name }`:
+ * a dropdown submits an id and a line in a thread has nothing to submit. Assert
+ * the nested shape with `toEqual`, which is exact, so an `id` or an `email`
+ * creeping in goes red.
+ */
+export const ALLOWED_REPLY_FIELDS = [
+  "author",
+  "body",
+  "createdAt",
+  "id",
+  "senderType",
+];
+
+/**
+ * One reply as the API answers it.
+ *
+ * Hand-written like the arrays above, and for the softer half of the same
+ * reason: it is what the specs read through, so deriving it from the client's
+ * `Reply` type would let one wrong shape satisfy both. `author` is loose here —
+ * a `Record` rather than the client's discriminated union — because half these
+ * specs assert the *pairing* of `senderType` with `author`, and a type that
+ * already guaranteed it would make those assertions unwritable.
+ */
+export type ReplyResponse = {
+  id: number;
+  body: string;
+  senderType: string;
+  author: { name: string } | null;
+  createdAt: string;
+};
+
+/** The thread of one ticket. The status is the caller's to assert. */
+export function readReplies(request: APIRequestContext, id: string | number) {
+  return request.get(`${TICKETS_URL}/${id}/replies`);
+}
+
+/**
+ * `POST /api/tickets/:id/replies` with whatever body a spec wants to send.
+ *
+ * An open record for the same reason `patchTicket` takes one: half these specs
+ * post `{}`, a blank body, or a key the schema strips, and proving the refusal
+ * or the strip should not need a cast at the call site.
+ */
+export function postReply(
+  request: APIRequestContext,
+  id: string | number,
+  data: Record<string, unknown>,
+) {
+  return request.post(`${TICKETS_URL}/${id}/replies`, { data });
+}
+
+/**
+ * The thread, asserted to have been answered, as an array.
+ *
+ * **No paging, unlike `readAllTickets`**, because the endpoint takes no
+ * `?page=` — a thread answers whole. If that changes, this is the helper that
+ * has to learn about it, and every `toContain` in the reply specs depends on it.
+ */
+export async function readAllReplies(
+  request: APIRequestContext,
+  id: string | number,
+) {
+  const response = await readReplies(request, id);
+
+  expect(response.status()).toBe(200);
+
+  const body = (await response.json()) as { replies: ReplyResponse[] };
+
+  return body.replies;
+}
 
 /**
  * `PATCH /api/tickets/:id` with whatever body a spec wants to send.

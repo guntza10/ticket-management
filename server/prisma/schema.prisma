@@ -35,13 +35,24 @@ enum TicketCategory {
   refund_request
 }
 
+// Who wrote a reply. The same three decisions TicketStatus above makes and for
+// the same reasons: hand-managed, lowercase members, no @@map.
+//
+// Two members, not three. There is no `system` sender — nothing in this app
+// writes a reply nobody wrote, and Phase 5's AI draft is reviewed and sent by a
+// person, so it lands as `agent` with a real author.
+enum SenderType {
+  agent
+  customer
+}
+
 // The ticket a customer's email becomes. Until a mail provider is wired up,
 // POST /api/webhooks/inbound-email is called by our own specs and by curl with
 // the same JSON body a provider adapter will later hand it.
 model Ticket {
-  id       Int     @id @default(autoincrement())
-  subject  String
-  body     String
+  id      Int    @id @default(autoincrement())
+  subject String
+  body    String
 
   // What the customer's mail actually contained, kept exactly as it arrived.
   // It is unsanitised by definition: a mail provider posts whatever the sender
@@ -126,7 +137,14 @@ model Ticket {
   // unassigned. Contrast Session.userId, which is required, so its default
   // would be Restrict and `onDelete: Cascade` had to be written out.
   assignedToId String?
-  assignedTo   User?  @relation(fields: [assignedToId], references: [id])
+  assignedTo   User?   @relation(fields: [assignedToId], references: [id])
+
+  // The thread. A relation field, so it adds no column to `ticket` and the
+  // migration does not touch this table — and it cannot widen any
+  // /api/tickets answer either, because all four shapes in
+  // src/tickets/ticket-fields.ts select an allow-list rather than every
+  // column. Same sentence User.assignedTickets carries.
+  replies Reply[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -169,6 +187,86 @@ model Ticket {
   @@map("ticket")
 }
 
+// One message on a ticket's thread, from either side of it.
+//
+// **Two-sided from the first commit, which is what closes the recorded gap.**
+// Until now a `Re:` follow-up the webhook's duplicate guard matched answered
+// 200 and wrote nothing, so the customer's second message was stored nowhere
+// (root CLAUDE.md, Known gaps). An agent-only Reply would have added the
+// outbound half and left that half open; `senderType` is what lets one table
+// hold both.
+model Reply {
+  id Int @id @default(autoincrement())
+
+  // **Plain text only, and no HTML columns at all.** Ticket carries bodyHtml +
+  // bodyHtmlSanitized because the customer's *first* message is rendered as
+  // markup; a reply is not. An agent types into a textarea, so an HTML part
+  // would be null on every agent row forever, and a customer follow-up's
+  // markup is dropped on the floor in inbound-email.routes.ts rather than
+  // stored in a column nothing may read — which is the worse of the two
+  // options, because an unread raw column is how "only the derived one may be
+  // read" gets forgotten. The cost (a follow-up loses its formatting, and the
+  // same sender's two messages render differently in one thread) is a
+  // Known-gaps row.
+  body String
+
+  // Which side wrote it. An agent reply always has an author; a customer has no
+  // row in `user` at all, which is why authorId below is nullable — the same
+  // reason Ticket.senderName/senderEmail are plain columns and not a relation.
+  senderType SenderType
+
+  // **onDelete: Cascade is written out, and unlike Ticket.assignedTo it has to
+  // be**: this foreign key is *required*, so Prisma's default is Restrict, not
+  // SetNull. Exactly the contrast Session.userId already records. Not
+  // hypothetical either — prisma/seed-tickets.ts calls ticket.deleteMany(),
+  // which under Restrict starts failing the first time a dev reply exists, so
+  // db:reseed:tickets would break. (prisma/truncate.ts is already safe: it
+  // issues TRUNCATE … CASCADE.)
+  ticketId Int
+  ticket   Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  // The agent who wrote it, or null for a customer reply.
+  //
+  // No onDelete, and that is deliberate rather than forgotten — the same
+  // sentence Ticket.assignedTo carries: with the foreign key optional Prisma's
+  // default already *is* SetNull, which is what this wants, since a reply has
+  // to survive its author leaving. Unreachable today anyway, because
+  // DELETE /api/users/:id is a soft delete and nothing hard-deletes a user.
+  authorId String?
+  author   User?   @relation(fields: [authorId], references: [id])
+
+  // **createdAt, not sentAt, and the rename is a rule rather than a
+  // preference.** Nothing in this app sends anything: the outbound provider is
+  // Phase 6. `sentAt` would be a column name claiming more than the code does —
+  // the same reason PUBLIC_TICKET_FIELDS became WEBHOOK_ANSWER_FIELDS.
+  // _resources/project/requirements.md §3 promised `sentAt` and is corrected in
+  // this commit. It becomes a real second column the day a reply is mailed,
+  // because "written" and "sent" are then two different times.
+  //
+  // **No updatedAt.** Nothing edits a reply, so @updatedAt would equal this
+  // column on every row and say nothing — the argument ticket-fields.ts made
+  // about Ticket.updatedAt before PATCH existed. Trigger: an endpoint that
+  // edits or deletes a reply.
+  createdAt DateTime @default(now())
+
+  // **No index, and the rule is the one every Ticket column follows.**
+  // `WHERE ticketId = ? ORDER BY createdAt ASC, id ASC` does run on every
+  // detail page view, which is more than can be said for anything on Ticket,
+  // and Postgres does *not* index a foreign key automatically the way it does a
+  // primary key — so this is the strongest candidate the rule has ever
+  // deferred. It is still deferred, because over a table of dozens of rows the
+  // planner reads it sequentially and sorts in memory whichever index exists,
+  // while an index nothing chooses costs every insert — and the webhook is now
+  // an inserter. (session/account do carry @@index([userId]); that is
+  // better-auth's generated schema, not this repo's rule.)
+  //
+  // The honest form when it comes is @@index([ticketId, createdAt]) — the WHERE
+  // and the ORDER BY the route actually sends, leading column first. Triggers
+  // sharper than a measurement: `?page=` arriving on the thread, or a thread
+  // long enough that EXPLAIN (ANALYZE) shows the seq scan dominating.
+  @@map("reply")
+}
+
 // Role is hand-managed (a real Postgres enum). Do NOT re-run `better-auth
 // generate` — it would rewrite `role` as a String and drop this enum.
 enum Role {
@@ -177,14 +275,14 @@ enum Role {
 }
 
 model User {
-  id            String    @id
-  name          String
-  email         String
-  emailVerified Boolean   @default(false)
-  image         String?
-  role          Role      @default(agent)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id              String    @id
+  name            String
+  email           String
+  emailVerified   Boolean   @default(false)
+  image           String?
+  role            Role      @default(agent)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
   // Soft delete: DELETE /api/users/:id stamps this instead of removing the row,
   // so the roster can keep showing who used to be here. Null means active.
   //
@@ -194,14 +292,18 @@ model User {
   // comment used to state, and it is one step short. Ticket's duplicate guard
   // now filters on status, which matches nearly every row, so an index there
   // would be paid for on every insert and declined by the planner.
-  deletedAt     DateTime?
-  sessions      Session[]
-  accounts      Account[]
+  deletedAt       DateTime?
+  sessions        Session[]
+  accounts        Account[]
   // Tickets this agent has been picked for. A relation field, so it adds no
   // column to `user` and the migration does not touch this table — and it
   // cannot widen any /api/users answer either, because all four verbs select
   // PUBLIC_USER_FIELDS rather than every column.
   assignedTickets Ticket[]
+  // Replies this agent has written. A relation field, so it adds no column and
+  // the migration does not touch this table — and it cannot widen any
+  // /api/users answer either, because all four verbs select PUBLIC_USER_FIELDS.
+  replies         Reply[]
 
   // Left as a plain unique on purpose, not made partial. A soft-deleted row
   // keeps occupying its address, so re-creating it answers 409 — decided, not

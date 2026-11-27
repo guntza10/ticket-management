@@ -36,7 +36,8 @@ export type TicketUpdate = {
 /**
  * Changes one thing about a ticket.
  *
- * **The feature's only mutation**, and it was `useAssignTicket` until
+ * **It was the feature's only mutation until `useCreateReply` arrived on
+ * 2026-11-27**, and it was `useAssignTicket` until
  * 2026-11-26 — the endpoint behind it grew `status` and `category`, and a hook
  * named for one of three fields would have been a worse name than a longer one.
  * Three controls on the detail page call it, each with its own `TicketUpdate`.

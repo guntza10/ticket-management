@@ -2,6 +2,7 @@ import { useUsers } from "@/features/users/api/get-users";
 import CreateUserDialog from "@/features/users/components/CreateUserDialog";
 import UsersTable from "@/features/users/components/UsersTable";
 import { useUserListQuery } from "@/features/users/hooks/use-user-list-query";
+import ErrorMessage from "@/components/ErrorMessage";
 import NavBar from "@/components/NavBar";
 import {
   Card,
@@ -50,9 +51,7 @@ export default function UsersPage() {
                 here. Only a first load, which has no rows yet, shows the error
                 alone, which is what the guard below is for: with no rows and
                 nothing in flight there is no table worth rendering. */}
-            {error && (
-              <p className="text-destructive mb-4">{error.message}</p>
-            )}
+            <ErrorMessage error={error} className="mb-4" />
             {(isPending || data) && (
               <UsersTable
                 users={data?.users}

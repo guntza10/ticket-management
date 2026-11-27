@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import type { Agent } from "@/features/tickets/api/get-agents";
+import type { Reply } from "@/features/tickets/api/get-replies";
 import type { TicketDetail } from "@/features/tickets/api/get-ticket";
 import TicketDetailPage from "@/pages/TicketDetailPage";
 import { axiosErrorWithStatus } from "@/test/axios-error";
@@ -19,7 +20,7 @@ import { axiosErrorWithStatus } from "@/test/axios-error";
 // server.
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: { get: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), patch: vi.fn(), post: vi.fn() },
 }));
 
 // Answered as an **agent** rather than an admin, the same quiet assertion
@@ -54,18 +55,29 @@ const AGENTS: Agent[] = [
 ];
 
 /**
- * The page asks for two things now, so the fake answers by URL.
+ * The page issues three requests, so the fake answers by URL rather than with
+ * one canned value: the ticket, the agent list behind `AssigneeSelect`, and the
+ * thread.
  *
- * `mockResolvedValue` was enough while there was one request; with
- * `AssigneeSelect` on the page there is a second, and a single canned answer
- * would hand the agent list a `{ ticket }` envelope and leave the dropdown
- * reading `undefined.agents` — which is the mistake somebody will make when a
- * third request joins the page.
+ * **The `/replies` branch has to be tested before the fallback.** The fallback
+ * answers `{ ticket }` to anything it does not recognise, so without the check
+ * the thread receives the detail envelope, reads `data.replies` as `undefined`,
+ * and throws on `replies.length`.
+ *
+ * `agents` and `replies` are parameters because two tests below hand the page a
+ * thread; the page's own cases do not care what is in either.
  */
-function respondWith(ticket: TicketDetail, agents: Agent[] = AGENTS) {
+function respondWith(
+  ticket: TicketDetail,
+  agents: Agent[] = AGENTS,
+  replies: Reply[] = [],
+) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === "/api/agents") {
       return Promise.resolve({ data: { agents } } as AxiosResponse);
+    }
+    if (url.endsWith("/replies")) {
+      return Promise.resolve({ data: { replies } } as AxiosResponse);
     }
     return Promise.resolve({ data: { ticket } } as AxiosResponse);
   });
@@ -165,9 +177,9 @@ describe("TicketDetailPage", () => {
     expect(
       await screen.findByRole("combobox", { name: "Status" }),
     ).toHaveTextContent("Open");
-    expect(screen.getByRole("combobox", { name: "Category" })).toHaveTextContent(
-      "Refund Request",
-    );
+    expect(
+      screen.getByRole("combobox", { name: "Category" }),
+    ).toHaveTextContent("Refund Request");
   });
 
   it("draws Received and Last updated from their own fields", async () => {
@@ -283,5 +295,71 @@ describe("TicketDetailPage", () => {
     expect(
       await screen.findByRole("link", { name: /Back to tickets/ }),
     ).toHaveAttribute("href", "/tickets?status=open&sortBy=subject&page=2");
+  });
+  /**
+   * **What the page contributes to the conversation, and all of it.** The thread
+   * and the form each have their own file of tests for what they *decide*; what
+   * only this layer can answer is that the card is on the page at all, under the
+   * ticket, holding this ticket's thread and a box to add to it.
+   *
+   * Without this, the whole feature could be deleted from the page and every
+   * other spec in the repo would stay green — the endpoints, the components and
+   * the browser flow are all still correct, and nothing above them would notice
+   * that nothing renders them.
+   */
+  it("puts the conversation under the ticket, holding this ticket's thread", async () => {
+    respondWith(TICKET, AGENTS, [
+      {
+        id: 1,
+        body: "Looking into it now.",
+        senderType: "agent",
+        author: { name: "Ana Agent" },
+        createdAt: "2026-02-21T09:00:00.000Z",
+      },
+    ]);
+    renderDetailPage();
+
+    expect(await screen.findByText("Conversation")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Your reply" }),
+    ).toBeInTheDocument();
+    // A second `find`, not a `get`, and the reason is the cost this page takes
+    // on purpose: the card's chrome arrives with the *ticket*, while the thread
+    // is a separate query that has not answered yet at that point. A `get` here
+    // fails, which is how the sequential pair shows up in a test.
+    expect(await screen.findByText("Looking into it now.")).toBeInTheDocument();
+  });
+
+  /**
+   * The conversation is mounted only once the ticket has arrived, because the
+   * thread needs the sender's name to attribute a customer's reply. That makes
+   * the thread's request a *sequential* one, which is a cost taken on purpose —
+   * and this is the assertion that goes red if somebody "improves" it by
+   * hoisting the card out of that branch to parallelise the two requests.
+   */
+  it("shows no conversation while the ticket is still loading", () => {
+    vi.mocked(api.get).mockReturnValue(new Promise(() => {}));
+    renderDetailPage();
+
+    expect(screen.queryByText("Conversation")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Your reply" }),
+    ).not.toBeInTheDocument();
+  });
+
+  /**
+   * The other half of the same branch, and the sharper one: a reply box under
+   * "Ticket not found." would invite somebody to write into a ticket that does
+   * not exist.
+   */
+  it("shows no conversation for a ticket that does not exist", async () => {
+    failWith(404);
+    renderDetailPage();
+
+    expect(await screen.findByText("Ticket not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Conversation")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Your reply" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -191,14 +191,18 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
 - `requireAdmin` reads `res.locals.session` and therefore **only works mounted after
   `requireAuth`**. `require-auth.ts` augments `Express.Locals` so that session is typed
   (without it every `res.locals.session` is `any`).
-  - **Since `/api/me` was deleted on 2026-11-19, `requireAdmin` is the only reader of
-    `res.locals.session` in the whole server.** `requireAuth` still writes it and the
-    type augmentation still earns its place — removing the augmentation is a `tsc` error
-    in `require-auth.ts`, which is the proof — but no route *handler* reads it any more.
-    Worth knowing rather than worth changing: the first endpoint that needs to know who
-    is calling (a ticket assigned to *me*, a reply attributed to its author) reads it
-    from there, and must not take the caller's identity from a request body or a query
-    parameter instead.
+  - **A route handler reads `res.locals.session` since 2026-11-27, and the trigger that
+    predicted it named the right thing.** This bullet said `requireAdmin` was its only
+    reader in the whole server, and that the first endpoint needing to know *who* is
+    calling — "a ticket assigned to *me*, **a reply attributed to its author**" — would
+    read it from there and must never take the caller's identity from a request body or
+    a query parameter. `POST /api/tickets/:id/replies` is that endpoint, and it is the
+    second half of the prediction that arrived. Worth recording because this file keeps
+    several pre-registered triggers that named the *wrong* rule; this one did not.
+    The prohibition is unchanged and is now pinned rather than merely stated:
+    `tickets-api-replies.spec.ts`'s *"ignores an authorId and a senderType sent in the
+    body"* posts the admin's real id as an agent and asserts the reply still belongs to
+    the caller.
 - **Endpoints returning user data always `select` an allow-list of fields.** A bare
   `findMany()` ships every column the table happens to have, including whatever the next
   migration adds. That list is **one constant per *answer shape*** — not one per resource. For `/api/users`
@@ -208,9 +212,15 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   copies of that list would drift. **The `user` table has a second shape since
   2026-11-24** — `ASSIGNABLE_AGENT_FIELDS` in `users/agents.routes.ts`, two columns,
   because that answer is the only user data the app shows a caller who is not an admin.
-  Tickets have **three** (this line said "two" until `GET /api/tickets/:id` arrived on
-  2026-11-22): the list, the webhook's answer, and the detail — which `PATCH` shares
-  rather than adding a fourth. See **Tickets (the list)** and **Tickets (the detail)**. `deletedAt` is in the list because the
+  Tickets have **four** (this line said "two" until `GET /api/tickets/:id` arrived on
+  2026-11-22, and "three" until the thread arrived on 2026-11-27): the list, the
+  webhook's answer, the detail — which `PATCH` shares rather than adding one of its own
+  — and `REPLY_FIELDS`, which **both** reply routes share the same way. That fourth is
+  the shape `ticket-fields.ts` warns about twice, because it inherits none of the three
+  key-set specs; what stands in front of it is `ALLOWED_REPLY_FIELDS` in
+  `e2e/support/tickets.ts` and `tickets-api-replies.spec.ts`. It is also the first here
+  that is not a ticket, so there was no existing array it could be held to.
+  See **Tickets (the list)**, **Tickets (the detail)** and **Tickets (replies)**. `deletedAt` is in the list because the
   roster deliberately returns deleted rows, so the client can tell which ones they are.
   Nobody writes a `select` of their own; the two that existed were hand-kept
   copies until 2026-10-22, with a comment claiming they were shared. A plain object is
@@ -379,10 +389,29 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   case-insensitive — so the same person writing from two capitalisations would otherwise
   be two senders and the guard would miss. Same reasoning as `createUserSchema`, one
   notch weaker because nothing here signs in.
-- **The duplicate guard is a guard, not threading.** When it matches it answers `200`
-  with the ticket that already exists and **writes nothing at all**, because there is no
-  `Reply` model yet — so the follow-up's body is lost. That is a recorded gap, not
-  intended behaviour.
+- **The duplicate guard is threading since 2026-11-27.** When it matches it answers
+  `200` with the ticket that already exists *and* appends the follow-up to that ticket's
+  thread as a `customer` reply, with no author — a customer never signs in, so there is
+  no `user` row to point at. **It was a guard rather than threading until then**: a match
+  answered 200 and wrote nothing at all, because there was no `Reply` model, so the
+  follow-up's body was lost. That was a recorded gap rather than intended behaviour, and
+  closing it is why this unit's `Reply` model is two-sided.
+  - **The 200-and-same-ticket answer did not change**, which is deliberate: a provider is
+    told the delivery landed and which ticket it joined, and the reply's own id has no
+    caller. Keeping the shape also means no fifth answer shape, so the webhook's existing
+    key-set spec still guards this branch — and `webhook-inbound-email-threading.spec.ts`
+    now asserts that key set on the **200** path too, which nothing did before.
+  - **Only the plain-text part is stored; `bodyHtml` is dropped on the floor here.**
+    `Reply` carries no HTML columns, so a follow-up loses its formatting — a Known-gaps
+    row in the root `CLAUDE.md`, with the honest cost named there: the *same sender's*
+    first message renders as HTML and their second as plain text in one conversation.
+    Storing the raw part in a column nothing may render would be worse, because an unread
+    raw column is how "only the derived one may be read" gets forgotten.
+  - **`ticketId` goes in as a scalar rather than through `connect`**, unlike the
+    agent-side POST in `tickets.routes.ts`: the ticket was read a line earlier, there is
+    no rule to put in a `WHERE`, and `connect` would introduce a `P2025` this handler has
+    no try/catch for — which the "no try/catch in the handler" note below depends on
+    staying true.
   - **It fires only when the subject claims to be a reply** (`Re:` / `Fwd:`, stacked or
     lower-cased). The reference project matches *any* subject, so two unrelated emails a
     customer happens to title "Help" collapse into one ticket and the second body
@@ -425,14 +454,19 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
       `escapeLike`, which is the half that makes it safe, and note that normalising on
       write is still the better answer wherever it is available: it is why
       `subjectNormalized` exists and that column is untouched by this.
-  - The guard also requires `status: "open"`, so a reply to a resolved ticket should
-    create a new one. **That branch still has no test, and as of 2026-11-26 that is a
-    choice rather than an impossibility.** It had none because nothing could resolve a
-    ticket — no `PATCH` took a status, and the specs reach the database only over HTTP —
-    and the status half of `PATCH /api/tickets/:id` landed that day, so a spec can now
-    post an email, resolve the ticket and post the `Re:` follow-up. It was left out to
-    keep that unit to what was asked for. Still written into the spec file as a comment
-    rather than left as a silent hole; the comment now names what would write it.
+  - The guard also requires `status: "open"`, so a reply to a resolved ticket creates a
+    new one. **That branch has a test since 2026-11-27**, in
+    `webhook-inbound-email-threading.spec.ts`: it resolves the ticket over
+    `PATCH /api/tickets/:id`, posts the `Re:` follow-up, and asserts a *second* ticket id
+    **and** that the first ticket's thread is still empty. Both halves are needed — a
+    guard that matched anyway and wrote a reply to the resolved ticket would pass the
+    first assertion alone.
+    It had no test for two years' worth of reasons recorded here and then one real one:
+    nothing could resolve a ticket, because no `PATCH` took a status and these specs
+    reach the database only over HTTP. The status half of that route landed 2026-11-26,
+    and this unit changed the branch itself, so leaving it unasserted stopped being
+    affordable. It was one of the three the root `CLAUDE.md` tracked as *"specs this unit
+    made possible and did not write"*.
 - **`bodyHtml` is sanitised on write, into a second column** (2026-11-21), and the two
   columns are the decision rather than the library. `bodyHtml` keeps exactly what
   arrived; `bodyHtmlSanitized` is what `src/tickets/sanitize-body-html.ts` derives from
@@ -892,10 +926,14 @@ changed is the schema and the `data` object.
     32-character nanoid from before `disableSignUp`, so that person would have become
     permanently unassignable. An id's *format* belongs to whoever wrote the row; the NUL
     byte belongs to the column.
-  - **`?search=` has the same hole and is deliberately not fixed here** — it predates
-    this work (filtering, 2026-11-19) and has its own row in the root `CLAUDE.md`'s
-    Known gaps, with the trigger that would make one shared guard worth more than two
-    local ones.
+  - **`?search=` had the same hole and was deliberately left for later; it is fixed
+    now.** This bullet read "deliberately not fixed here" until 2026-11-26, when a reply
+    body became the third string field reaching Postgres from a request and the predicate
+    moved to `core/schemas/no-nul-byte.ts` for all three to read. Worth recording as a
+    trigger that was written down and then actually fired, which this file keeps several
+    counter-examples of: the Known-gaps row said *"a third instance, which is the point at
+    which one guard beats three"*, and that is exactly what happened rather than something
+    else arriving first.
 - **`GET /api/agents` is the list this endpoint's input comes from, and the two agree by
   construction.** Both carry `deletedAt: null`, so the dropdown offers exactly what the
   `PATCH` accepts. That agreement is not enforced by a type — it is two `WHERE` clauses
@@ -907,6 +945,102 @@ changed is the schema and the `data` object.
   between the list arriving in the browser and the choice being made. The client cannot
   normally produce that code, which is why the message under the dropdown is generic
   rather than naming the person.
+
+## Tickets (replies)
+
+`GET` and `POST /api/tickets/:id/replies` (2026-11-27) — a ticket's thread, and **the
+app's first endpoint that needs to know who is calling.**
+
+- **Two routes in `tickets.routes.ts` rather than a `replies.routes.ts`**, by the trigger
+  this file states: **two guards, not two hundred lines.** Both ask the same question at
+  the door as the three routes above — `requireAuth` alone, because
+  `_resources/project/requirements.md` §1 lists replying to customers for both roles.
+  Three costs a second file would have paid, all concrete: `ticketIdParamSchema` and
+  `POSTGRES_INT4_MAX` are module consts there, so a second reader of them would by this
+  repo's own rule earn *them* a third file; the `/api/tickets` mount lives in `index.ts`,
+  so a separate router would either duplicate that prefix or be imported by this one; and
+  splitting on volume would make "not two hundred lines" false for the next reader.
+  Measured rather than assumed: `max-lines` is a **warning** at 300 with `skipComments`,
+  and the file counts well under it even now.
+  **The trigger that would split them later:** a reply route needing a guard the three
+  ticket routes do not. Per-row ownership is the likely one — "may this agent reply to
+  *this* ticket?" is a different question from "is there a session?" — and it is tracked
+  in the root `CLAUDE.md`'s Known gaps.
+- **The thread is its own endpoint rather than a field on `GET /api/tickets/:id`.** That
+  costs a second round trip and the fourth answer shape, and buys three things: the thread
+  gets its own loading and error state in the browser, the detail answer's key-set spec
+  stays about one ticket, and `?page=` has somewhere to live when a thread needs one.
+  `tickets-api-replies.spec.ts`'s *"does not put the thread on GET /api/tickets/:id"* is
+  what refuses the tempting merge — **not alone, which this sentence claimed until
+  2026-11-28**: adding `replies` to `TICKET_DETAIL_FIELDS` also turns the three key-set
+  assertions in `tickets-api-detail.spec.ts`, `tickets-api-assign.spec.ts` and
+  `tickets-api-status-category.spec.ts` red, because all three compare the exact sorted
+  key set. What this spec adds is a *name* for the decision, so a reader meets it as a
+  rule rather than as three failures about a field count.
+- **No `?page=` on the thread, deliberately** — no control offers a page of a
+  conversation, the same reason `?pageSize=` was left off both lists. It answers whole;
+  `readAllReplies` in `e2e/support/tickets.ts` therefore does **not** page, unlike
+  `readAllTickets`, and that is the helper that has to learn about it if this changes.
+- **One statement on the read, and `null` is the 404.** `findUnique` on the ticket with a
+  nested `replies` select is what distinguishes "no such ticket" (404) from "a ticket
+  nobody has answered" (`{ replies: [] }`) — a bare `reply.findMany({ where: { ticketId } })`
+  answers `[]` to both. And it is a *read*, so this is a `null` check rather than
+  `catch (P2025)`, for the reason `GET /api/tickets/:id` already records.
+- **`id asc` is a second sort key beside `createdAt asc`**, not a tiebreaker added where
+  one looked necessary: two replies can share a millisecond and Postgres promises nothing
+  inside an equal key, so one thread could come back in two different orders. The same
+  rule the list and both paginated endpoints follow.
+- **`senderType` is a literal and the author comes off the session.** zod strips both keys
+  — `createReplySchema` does not declare them — so a body asking to post as the customer,
+  or as somebody else, is **ignored rather than refused**, the same decision
+  `POST /api/users` makes about `role`. One spec posts the admin's real id and asserts the
+  reply still belongs to the caller, so it cannot pass merely because the value was
+  invalid.
+- **Both relations go through `connect`, and that is Prisma's choice rather than this
+  route's.** Writing `authorId` as a scalar beside `ticket: { connect }` is a `tsc` error:
+  `ReplyCreateInput` and `ReplyUncheckedCreateInput` are a union, so one object picks
+  either relation objects or scalar foreign keys for *all* of them, never a mix (measured
+  2026-11-27). The plan for this unit had the author as a scalar precisely to give `P2025`
+  one meaning, and that was not available.
+  - **So `P2025` is ambiguous here, and the diagnostic read answers only half of it.** It
+    reads the ticket: absent is `404 ticket_not_found`, present means the *author* was
+    missing — which is **rethrown rather than reported**, because a session `requireAuth`
+    validated a moment ago pointing at no `user` row is a bug, and answering "ticket not
+    found" to a bug hides it behind a sentence about the ticket. Unreachable today: this
+    app only soft-deletes a user, and a soft-deleted one is already 401ed. The day
+    something hard-deletes one, this is the branch that starts firing, and a 500 with a
+    log line is the right way to find that out.
+  - That is the one place this route differs from the assignment `PATCH`, where **both**
+    outcomes are legitimate client errors and so both get an answer.
+- **It does not touch the ticket, and that has a visible consequence.** No status change,
+  no auto-resolve, no transaction — `requirements.md` §2's "a reply sent → Resolved" is
+  part of the five-state lifecycle deferred as a whole. So `Ticket.updatedAt` does not move
+  when a reply is posted: measured 2026-11-27 through the route, where a `PATCH` moves it
+  and a reply does not, and pinned by *"leaves the ticket's status and updatedAt alone"*.
+  The card on `/tickets/:id` therefore says "Last updated" about the last status, category
+  or assignee change while a newer reply sits below it — a Known-gaps row, because moving
+  it means writing a second row and that is the transaction this route deliberately lacks.
+- **A `closed` ticket is not refused either**, though §2 calls that state terminal. Half
+  the rule is already honoured on the other side — the webhook's guard requires
+  `status: "open"`, so a customer's follow-up to a closed ticket makes a new ticket — and
+  refusing an agent here would make `closed` the one special case in a state graph where
+  every transition is otherwise free, two days after `PATCH /api/tickets/:id` deliberately
+  shipped without a transition rule. Known gaps carries it with the remedy and the UI half
+  it would need.
+- **No new error codes**, which is the first endpoint in four to manage that:
+  `invalid_params`, `invalid_body` and `ticket_not_found` all existed.
+- **The body schema is in `core/`**, unlike `ticketIdParamSchema` and
+  `updateTicketSchema` beside it, because it has a real reader on each side: the route
+  `safeParse`s `req.body` with it and `ReplyForm` hands it to `zodResolver`. That is the
+  cleanest instance of this folder's own test since `createUserSchema`.
+- **`Reply` is two-sided and plain text.** `senderType` (`agent` | `customer`) with a
+  nullable author is what lets one table hold both the agent's outbound reply and the
+  customer's follow-up; the reasoning for having no HTML columns, no `updatedAt` and no
+  index is on the model in `schema.prisma`, where somebody adding one will be reading.
+  `onDelete: Cascade` on the ticket relation **is** written out there, unlike
+  `Ticket.assignedTo`, because that foreign key is required and Prisma's default is
+  `Restrict` — which would have broken `db:reseed:tickets` the first time a dev reply
+  existed.
 
 ## Error handling
 
@@ -997,12 +1131,13 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
   (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
   its request schema and the duplicate guard), `tickets.routes.ts`
-  (`GET /api/tickets`, `GET /api/tickets/:id` and `PATCH /api/tickets/:id`, with the
-  sort map, the search filter, the two request schemas it defines — the path param
-  and the PATCH body, the list's query schema being `core/`'s — and `assigneeWrite`),
-  `ticket-fields.ts` (all three answer-shape
+  (`GET /api/tickets`, `GET /api/tickets/:id`, `PATCH /api/tickets/:id` and both reply
+  routes — `GET` and `POST /api/tickets/:id/replies` — with the sort map, the search
+  filter, the two request schemas it defines (the path param and the PATCH body; the
+  list's query schema and the reply body's are `core/`'s) and `assigneeWrite`),
+  `ticket-fields.ts` (all four answer-shape
   allow-lists, together so the one column that may not travel is legible beside
-  the two answers that leave it out) and `sanitize-body-html.ts` (what derives
+  the answers that leave it out) and `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
   that column's only reader) — see **Module layout** for why the routers are
   separate files

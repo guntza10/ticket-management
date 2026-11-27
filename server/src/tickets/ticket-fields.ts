@@ -1,4 +1,4 @@
-// What each of this module's three answers is allowed to select.
+// What each of this module's four answers is allowed to select.
 //
 // An allow-list is not a convenience: a bare `findMany()` or `create()` returns
 // every column the table happens to have, including whatever the next migration
@@ -10,7 +10,7 @@
 //      there. Too wide and nothing complains, ever — the field just travels to
 //      every browser, and once shipped it is a contract someone may depend on.
 //
-// **Three constants, not one**, and that does not contradict the "one exported
+// **Four constants, not one**, and that does not contradict the "one exported
 // constant every verb imports" rule behind `PUBLIC_USER_FIELDS`. That rule
 // exists to stop hand-kept copies of *the same* list from drifting, and all
 // four `/api/users` verbs answer the same shape. A list row, a webhook's echo
@@ -36,11 +36,17 @@
 // because a spec that read the value under test could never notice the server
 // reading the wrong one.
 //
-// **Still three, with four routes reading them** (2026-11-24): the assignment
-// PATCH answers `TICKET_DETAIL_FIELDS` rather than a shape of its own, so the
-// detail array in `e2e/support/tickets.ts` guards both and a column added for
-// one of them cannot reach the other unnoticed. A verb that needs a *different*
-// shape is the one that pays the price named below.
+// **It was three, with four routes reading them, until 2026-11-27** — the
+// assignment PATCH answers `TICKET_DETAIL_FIELDS` rather than a shape of its
+// own, so the detail array in `e2e/support/tickets.ts` guards both and a column
+// added for one of them cannot reach the other unnoticed.
+//
+// **`REPLY_FIELDS` is the fourth, and it is the shape the warning below was
+// written for.** It is also the first here that is not a ticket: a reply is its
+// own row on its own table, so there was no existing array it could be held to.
+// It pays the price named below in full — a hand-written `ALLOWED_REPLY_FIELDS`
+// in `e2e/support/tickets.ts` and its own key-set assertion in
+// `e2e/tickets-api-replies.spec.ts`, for both of the routes that answer it.
 
 // The list's answer: seven fields, and the narrowing is the point rather than
 // an oversight.
@@ -83,7 +89,7 @@ export const TICKET_LIST_FIELDS = {
 // is legibility rather than a gate: selecting the raw column here passes `tsc`,
 // oxlint and Prisma alike. What refuses it is a spec per answer shape —
 // `e2e/tickets-api-detail.spec.ts` since 2026-11-22, beside the list's in
-// `tickets-api.spec.ts` and the webhook's in `webhook-inbound-email.spec.ts`.
+// a spec of its own.
 // Each asserts the whole sorted key set against a hand-written array in
 // `e2e/support/`, never `Object.keys` of the constant under test.
 //
@@ -152,5 +158,41 @@ export const WEBHOOK_ANSWER_FIELDS = {
   senderName: true,
   senderEmail: true,
   assignedToId: true,
+  createdAt: true,
+};
+
+// A reply on a ticket's thread — **the fourth answer shape, and the first in
+// this file that is not a ticket.**
+//
+// Both reply routes answer it, the way `GET` and `PATCH /api/tickets/:id` share
+// `TICKET_DETAIL_FIELDS`, so one array guards reading a thread and posting to
+// it. What it does *not* inherit is any of the three key-set specs above: this
+// shape stands behind `ALLOWED_REPLY_FIELDS` in `e2e/support/tickets.ts` and
+// nothing else.
+//
+// **`ticketId` is out, and that absence is what gives the assertion teeth** —
+// the role `updatedAt` and `subjectNormalized` play for the three above. The
+// caller named the ticket in the path, so echoing it back is one more field
+// that could disagree with the request, which is the reasoning both paginated
+// lists use for not echoing `page`.
+//
+// **`author` is the relation hop and `authorId` is out**, because a thread line
+// prints a name and an id renders as nothing a person can read — the same
+// decision `assignedTo` makes. It selects **`name` alone** where that one
+// selects `{ id, name }`, and the difference is a reader: the assignee dropdown
+// submits an id, a thread line has nothing to submit. `security-reviewer`
+// already called the id in `assignedTo` "an opaque UUID that buys nothing", so
+// the narrower hop is the better default; the id comes back the day something
+// needs it.
+//
+// `author` is `null` on a customer reply, which is what `senderType` exists to
+// explain. The client models the pair as a discriminated union so "an agent
+// reply with no author" cannot be spelled there; nothing on this side enforces
+// it, and the API spec is what asserts the two agree — in both directions.
+export const REPLY_FIELDS = {
+  id: true,
+  body: true,
+  senderType: true,
+  author: { select: { name: true } },
   createdAt: true,
 };

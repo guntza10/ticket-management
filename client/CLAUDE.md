@@ -103,6 +103,13 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   button is `disabled={isSubmitting || !isDirty}`, so the same object does both jobs.
   Drop it there and every freshly opened form counts as changed, inviting a write that
   stores the row exactly as it already was.
+- **A multi-line field is `Textarea`, in exactly the same shape**, and the app's first
+  one is `ReplyForm` (2026-11-27). **No `maxLength` on it**, which is the one place this
+  diverges from the search input in `TicketsFilters`: that one has a cap because a URL is
+  written before anything validates it, so capping only on the server would let the
+  client write a URL its own parse then refuses. Here the shared `createReplySchema`
+  refuses the text through `zodResolver` with a sentence under the box, while `maxLength`
+  would silently truncate a paste with nothing on screen saying why.
 - **One field = `Field` + `FieldLabel` + the control + `FieldError`, inside a
   `FieldGroup`.** Written out per field, exactly the way shadcn's own Field docs write
   it, and **deliberately not wrapped in a shared field component.** A wrapper was built
@@ -275,11 +282,30 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `queryClient.invalidateQueries({ queryKey: userKeys.all() })` — returning it makes
   `mutateAsync` settle only after the roster has
   refetched, so the dialog closes onto a table that already holds the new row instead of
-  racing it. Name a different key and the table keeps showing the roster from before.
-  The `return` is guarded by *"waits for the roster to refetch before reporting success"*
-  in `CreateUserForm.test.tsx`, which holds the refetch open and asserts the form has not
-  reported success yet — nothing else catches it, because every other assertion sees both
-  calls happen whichever order they run in.
+  racing it.
+  **The rule is "invalidate the key the write changes", and `all()` is the right key for
+  most writes rather than for all of them.** It was stated as "name a different key and
+  the table keeps showing the roster from before" until 2026-11-27, which is true of
+  every write that can move a row in a *list*: `status` and `category` are rendered,
+  sorted and filtered by, so `useUpdateTicket` has to reach every cached page, and so
+  does every user write. **`useCreateReply` names a narrower key on purpose** —
+  `ticketKeys.replies(id)` — because posting a reply is an insert into another table: no
+  column on the `ticket` row changes, `@updatedAt` does not move (measured through the
+  route), and nothing the lists or the detail card render is different afterwards.
+  `all()` there would refetch every list page and the detail entry to be handed back what
+  they already hold, which is not only waste but a claim about what changed that is
+  false. The cost is recorded rather than hidden: the card's "Last updated" and a newer
+  reply below it disagree about when the ticket last changed, which is a Known-gaps row.
+  **What makes the narrow key safe is a test, because nothing else could see it:**
+  `api/query-key.test.ts`'s *"leaves the lists and a ticket's own page alone when only
+  its thread is invalidated"*. Nesting `replies` under `detail(id)` is a one-line edit
+  `tsc` accepts and every other spec survives.
+  The `return` convention is unchanged and still load-bearing. It is guarded by
+  *"waits for the roster to refetch before reporting success"* in
+  `CreateUserForm.test.tsx` — and now by *"waits for the thread to refetch before
+  clearing the box"* in `ReplyForm.test.tsx`, which holds the invalidation open and
+  asserts the typed reply is still in the textarea. Nothing else catches either, because
+  every other assertion sees both calls happen whichever order they run in.
 - **There is no state-management library here, and that is a decision.** Split state in
   two before reaching for one:
   - **Server state** — the real copy lives in the database and someone else can change
@@ -485,7 +511,13 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   since 2026-11-22: each of its cells is now one component, because the detail page
   renders the same badges. The two are deliberately not shared: a column added to the roster says nothing about the ticket
   list. Tickets has no dialogs at all — **and since 2026-11-24 that is no longer because
-  nothing writes a ticket**: three components write one now. A dialog is what the users
+  nothing writes a ticket**: four components write one now, since `ReplyForm` joined them
+  on 2026-11-27 as **the feature's first form and the app's first form outside a
+  dialog**. A reply is one field with no cancel, and it is not modal work: it belongs on
+  the page beside the thread it adds to, because what somebody is writing is a response
+  to what is above it. The undo sentence below gets *sharper* rather than weaker for it —
+  a dropdown is cheap to set back and **a posted reply is not**, because there is no
+  endpoint to edit or delete one (a Known-gaps row in the root `CLAUDE.md`). A dialog is what the users
   feature needs because creating and editing an account is a form with several fields
   and a cancel; assigning, resolving and classifying are each one dropdown that commits
   on change, so there is nothing to confirm and nothing to abandon. **The missing
@@ -535,6 +567,14 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     that reads one query and arranges what came back. It scores on question 2 of
     **When to extract a unit** — a query, a mutation and three disabled reasons, each
     able to be wrong on its own — and on question 3.
+    **That clause was a goal rather than a description, and saying so is the point**
+    (2026-11-27): the page went on holding a 35-line skeleton, a 27-line facts `<dl>`
+    and its error branch, so "arranges what came back" was true of the controls and not
+    of the page. **A page's job**, in the root [`../CLAUDE.md`](../CLAUDE.md), is now a
+    rule with a visible trigger instead of a sentence here — including the one case
+    where splitting a page makes it worse, which is the skeleton: it and the card it
+    stands in for must agree on a shape, so they go in **one** file with a test on the
+    agreement rather than becoming two.
     Four details are load-bearing.
     **It renders its own `<dt>`/`<dd>` pair**, unlike its three siblings in the page's
     `<dl>`, so the visible words "Assigned to" are a real `<label htmlFor>` pointing at
@@ -564,7 +604,10 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     nothing saying it had been missed (`clean-code-reviewer`). Deliberately not extracted
     yet, because what could be shared is the *row*, not the options logic that bullet
     below rightly refuses. **Trigger: a fourth dropdown on this page, or the width or
-    error styling needing to change again.** Shape when it comes: a component taking
+    error styling needing to change again.** **Asked and did not fire on 2026-11-27**: the
+    reply form is a `Textarea`, not a dropdown, so it shares none of that chrome — worth
+    a clause because this file's habit is to record a trigger that was checked and
+    declined, not only the ones that fire. Shape when it comes: a component taking
     `label` and `children`, **not** a render prop — that is what `FormField` was reverted
     for.
     **`FilterSelect` was deliberately not shared with it.** That one is a local
@@ -605,8 +648,39 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     back `undefined`. Spelled with underscores so a future status called `all` could not
     collide with it.
 - `src/components/` — components **two or more** features or pages use
-  (`NavBar`, `ProtectedRoute`, `ErrorDialog`, `PasswordInput`, `TablePagination`);
-  `src/components/ui/` — shadcn (generated)
+  (`NavBar`, `ProtectedRoute`, `ErrorDialog`, `ErrorMessage`, `BackLink`,
+  `PasswordInput`, `TablePagination`); `src/components/ui/` — shadcn (generated)
+  - **`ErrorMessage` is the clearest case this folder has of the rule working
+    late rather than early** (2026-11-27). The same line —
+    `{error && <p className="text-destructive mb-4">{error.message}</p>}` — was
+    written out in `UsersPage` and `TicketsPage`, and a third time with a
+    not-found mapping on the ticket detail page, so the **Surveying for
+    candidates** trigger about two places that must agree had been firing since
+    the ticket list shipped and nobody looked. It takes `error` and renders
+    nothing when handed none, which is what removed the `{error && …}` branch
+    from both lists; `notFoundMessage` is the prop that makes it an abstraction
+    rather than an extraction, because only a route with an id in its path can
+    4xx on a typo. `className` stays the caller's: the two lists sit inside a
+    `CardContent` and want `mb-4`, the detail page sits above its card and wants
+    none, and where a line sits is theirs while what it says is this
+    component's. **It does not replace `ErrorDialog`** — that one interrupts, for
+    a failure with no control to sit under.
+  - **`BackLink` is the weak half of that pair and is recorded as such.** One
+    caller (`pages/TicketDetailPage.tsx`), and `ArrowLeft` appeared nowhere else
+    in `src/` — so it meets neither the second-caller rule nor this folder's own
+    "moves here the day a second feature imports it". It
+    was taken anyway because the props are `to` and `children`, which is `Link`'s
+    own API plus a label, so there is almost no interface to guess wrong; what it
+    owns is the arrow, the size and the spacing, which two back links would have
+    to match. **Trigger that would have earned it:** the catch-all `*` route's
+    404 page, already a row in the root `CLAUDE.md`'s Known gaps, which wants a
+    way back and has no feature to live in.
+    **A `BackToTicketsLink` wrapper in `features/tickets/` held the one call for
+    a single commit and was removed by the user the same day.** Recorded because
+    the trade is genuine in both directions rather than a mistake either way: the
+    wrapper kept `useLocation` and `ticketListLink` out of the page, so the page
+    called one hook and arranged four children; removing it costs the page three
+    lines and saves a file that contained three. The page is the caller now.
   - **`TablePagination` is the one abstraction the two lists share** (2026-11-21), and it
     passes the test a shared `DataTable` fails: paging means the same thing on both
     lists, both read the same `PAGE_SIZE`, and a change to how a page is announced — the
@@ -657,10 +731,11 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `create-user.ts`, `update-user.ts`, `delete-user.ts`, and `query-key.ts` holding the
   `userKeys` factory all four name. `features/tickets/api/` holds `get-tickets.ts`
   (`useTickets` + `TicketRow`), `get-ticket.ts` (`useTicket` + `TicketDetail`, since
-  2026-11-22), `get-agents.ts` (2026-11-24) and `update-ticket.ts` (2026-11-24 as
-  `assign-ticket.ts`, renamed 2026-11-26) and its own
-  `query-key.ts` exporting `ticketKeys`. **This said "no mutation files yet, because
-  nothing writes a ticket from the UI" until that mutation arrived** —
+  2026-11-22), `get-agents.ts` (2026-11-24), `update-ticket.ts` (2026-11-24 as
+  `assign-ticket.ts`, renamed 2026-11-26), and since 2026-11-27 `get-replies.ts`
+  (`useReplies` + `Reply` + `SenderType`) and `create-reply.ts` (`useCreateReply`), plus
+  its own `query-key.ts` exporting `ticketKeys`. **This said "no mutation files yet,
+  because nothing writes a ticket from the UI" until the first one arrived** —
   `useUpdateTicket` takes the id as a hook argument and the change as the `mutate`
   argument, the shape `useUpdateUser` uses, so the body cannot disagree with the URL.
   - **It was `assign-ticket.ts` / `useAssignTicket` until 2026-11-26**, when
@@ -671,6 +746,18 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     column alone". That is the opposite of `updateUserSchema`'s blank password, where the
     *absent* field is the meaningful one; copying either without reading both is how that
     gets confused.
+  - **`Reply` in `get-replies.ts` is a discriminated union on `senderType`, which is the
+    second instance here of making a mistake unspellable rather than merely forbidden** —
+    `TicketDetail` deliberately not carrying `bodyHtml` is the first. The server's
+    `REPLY_FIELDS` cannot express the pair, because `author` is nullable in Prisma for the
+    customer's sake, so without the union the thread would carry an
+    `author?.name ?? "Agent"` fallback for a state that cannot happen. With it, reading
+    `author` on a customer reply is a `tsc` error. Nothing enforces that the server
+    agrees; `tickets-api-replies.spec.ts` asserts it in both directions.
+    `SenderType` is hand-written there rather than shared from `core/`, unlike
+    `TicketStatus`: the enum has no reader on each side of the wire, because the server
+    writes the two literals and never accepts one — `createReplySchema` leaves the key
+    out and zod strips it.
   - **Three components call it and each calls the hook itself**, so each holds its own
     mutation state. That is what lets a failed status write report itself without greying
     out the category dropdown beside it, and it is why there is no shared instance passed

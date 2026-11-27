@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasNulByte } from "./no-nul-byte.ts";
 import { pageQuerySchema } from "./pagination.ts";
 
 // What GET /api/tickets may be sorted by. Named once as a value, because zod
@@ -127,10 +128,26 @@ export const ticketListQuerySchema = pageQuerySchema.extend({
   // It is a `.max()` and therefore a 400, unlike the empty string above, and
   // that asymmetry is deliberate: "" is a thing a caller legitimately means,
   // a 2 KB search term is not.
+  //
+  // **It also refuses a NUL byte, and that one is a 500 this schema used to
+  // ship.** `?search=%00` reached Prisma, the driver threw a
+  // `DriverAdapterError` no route's catch matches, and the list answered
+  // `500 internal_error` — repeatably, to any signed-in agent, with no rate
+  // limit in front of it. Present since filtering landed on 2026-11-19 and
+  // recorded as a Known gap until the third string field reaching Postgres
+  // from a request made one shared guard worth more than three local ones;
+  // `./no-nul-byte.ts` is that guard and carries the reasoning.
+  //
+  // `.refine` sits **before** `.transform()`, where the value is still a
+  // `string`. After the transform its type is `string | undefined` and the
+  // predicate would need a null check to say the same thing.
   search: z
     .string()
     .trim()
     .max(SEARCH_MAX_LENGTH, "Search term is too long")
+    .refine((term) => !hasNulByte(term), {
+      message: "Search term may not contain a NUL byte",
+    })
     .transform((value) => (value === "" ? undefined : value))
     .optional(),
   status: z.enum(TICKET_STATUSES).optional(),

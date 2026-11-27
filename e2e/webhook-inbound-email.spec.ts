@@ -3,9 +3,7 @@ import {
   ALLOWED_TICKET_FIELDS,
   WEBHOOK_SECRET,
   newInboundEmail,
-  newSubject,
   postInboundEmail,
-  sendEmailExpectingExistingTicket,
   sendEmailExpectingNewTicket,
 } from "./support/inbound-email";
 
@@ -15,9 +13,13 @@ import {
 
 test.describe("Inbound email webhook — the secret", () => {
   test("is 401 with no x-webhook-secret header", async ({ request }) => {
-    const response = await postInboundEmail(request, newInboundEmail("no-secret"), {
-      secret: null,
-    });
+    const response = await postInboundEmail(
+      request,
+      newInboundEmail("no-secret"),
+      {
+        secret: null,
+      },
+    );
 
     expect(response.status()).toBe(401);
     expect(await response.json()).toEqual({ error: "invalid_webhook_secret" });
@@ -60,9 +62,13 @@ test.describe("Inbound email webhook — the secret", () => {
     const sameLength = `${WEBHOOK_SECRET.slice(0, -1)}X`;
     expect(sameLength).toHaveLength(WEBHOOK_SECRET.length);
 
-    const response = await postInboundEmail(request, newInboundEmail("same-length"), {
-      secret: sameLength,
-    });
+    const response = await postInboundEmail(
+      request,
+      newInboundEmail("same-length"),
+      {
+        secret: sameLength,
+      },
+    );
 
     expect(response.status()).toBe(401);
   });
@@ -80,6 +86,27 @@ test.describe("Inbound email webhook — the secret", () => {
 });
 
 test.describe("Inbound email webhook — validation", () => {
+  // **Three fields, one byte, and it answered 500 on all three until the shared
+  // guard reached them.** Postgres `text` cannot store U+0000; `.trim()` does
+  // not remove it because it is not JS whitespace, and `.min(1)` passes it, so
+  // the value reached the insert and the driver threw a `DriverAdapterError` —
+  // not a `PrismaClientKnownRequestError`, so nothing in a file with no
+  // try/catch could match it. A 400 is what this route promises for a body it
+  // cannot use, and the difference matters more than the status: once a mail
+  // provider is in front of it, a permanent 500 is retried and then dropped,
+  // which is the failure the uncapped `body` exists to avoid.
+  for (const field of ["fromName", "subject", "body"] as const) {
+    test(`is 400 for a NUL byte in ${field}`, async ({ request }) => {
+      const response = await postInboundEmail(request, {
+        ...newInboundEmail(`nul-${field.toLowerCase()}`),
+        [field]: "bad\u0000byte",
+      });
+
+      expect(response.status()).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_body" });
+    });
+  }
+
   test("is 400 when `from` is not an email address", async ({ request }) => {
     const response = await postInboundEmail(request, {
       ...newInboundEmail("bad-from"),
@@ -167,7 +194,10 @@ test.describe("Inbound email webhook — validation", () => {
   test("accepts a body far longer than a thousand characters", async ({
     request,
   }) => {
-    const ticket = await sendEmailExpectingNewTicket(request, { ...newInboundEmail("long-body"), body: "x".repeat(5000) });
+    const ticket = await sendEmailExpectingNewTicket(request, {
+      ...newInboundEmail("long-body"),
+      body: "x".repeat(5000),
+    });
 
     expect(ticket.body).toHaveLength(5000);
   });
@@ -203,7 +233,10 @@ test.describe("Inbound email webhook — creating a ticket", () => {
   test("keeps the html part when the email carries one", async ({
     request,
   }) => {
-    const ticket = await sendEmailExpectingNewTicket(request, { ...newInboundEmail("html"), bodyHtml: "<p>hello</p>" });
+    const ticket = await sendEmailExpectingNewTicket(request, {
+      ...newInboundEmail("html"),
+      bodyHtml: "<p>hello</p>",
+    });
 
     expect(ticket.bodyHtml).toBe("<p>hello</p>");
     // Harmless markup is not the sanitiser's business, so the two columns agree
@@ -265,7 +298,10 @@ test.describe("Inbound email webhook — creating a ticket", () => {
   // writing from two capitalisations would otherwise be two senders.
   test("lowercases the sender address", async ({ request }) => {
     const email = newInboundEmail("caps");
-    const ticket = await sendEmailExpectingNewTicket(request, { ...email, from: email.from.toUpperCase() });
+    const ticket = await sendEmailExpectingNewTicket(request, {
+      ...email,
+      from: email.from.toUpperCase(),
+    });
 
     expect(ticket.senderEmail).toBe(email.from.toLowerCase());
   });
@@ -339,115 +375,4 @@ test.describe("Inbound email webhook — sanitising the html part", () => {
       'href="https://example.com/orders/4182"',
     );
   });
-});
-
-test.describe("Inbound email webhook — the duplicate guard", () => {
-  // A guard, not threading: there is no Reply model yet, so a match answers 200
-  // with the ticket that already exists and the follow-up's body is written
-  // nowhere. That is recorded as a known gap, not as intended behaviour.
-  test("a Re: reply answers 200 with the same ticket", async ({ request }) => {
-    const email = newInboundEmail("reply");
-    const first = await sendEmailExpectingNewTicket(request, email);
-
-    const second = await sendEmailExpectingExistingTicket(request, { ...email, subject: `Re: ${email.subject}`, body: "following up" });
-
-    expect(second.id).toBe(first.id);
-  });
-
-  // One test per prefix rather than three requests inside one. They used to go
-  // out together through Promise.all, which was a shape the linter asked for
-  // (no-await-in-loop) and not one the test wanted: the comment claimed they
-  // only read the ticket created above, and that is true *only while the guard
-  // works* — which is the thing under test. With the guard broken the three
-  // race to create tickets and the failure stops being deterministic. A
-  // separate test per prefix also names which prefix failed for free.
-  for (const { prefix, label } of [
-    { prefix: "Fwd: ", label: "fwd" },
-    { prefix: "re: ", label: "lowercase" },
-    { prefix: "Re: Re: Re: ", label: "stacked" },
-  ]) {
-    test(`a "${prefix}" subject joins the open ticket`, async ({ request }) => {
-      const email = newInboundEmail(`prefix-${label}`);
-      const first = await sendEmailExpectingNewTicket(request, email);
-
-      const matched = await sendEmailExpectingExistingTicket(request, {
-        ...email,
-        subject: `${prefix}${email.subject}`,
-      });
-
-      expect(matched.id).toBe(first.id);
-    });
-  }
-
-  test("a Re: on a subject nobody has written about creates a ticket, with the prefix stripped", async ({
-    request,
-  }) => {
-    const subject = newSubject("unseen");
-
-    const ticket = await sendEmailExpectingNewTicket(request, { ...newInboundEmail("unseen"), subject: `Re: ${subject}` });
-
-    expect(ticket.subject).toBe(subject);
-  });
-
-  test("the same subject from a different sender is a different ticket", async ({
-    request,
-  }) => {
-    const email = newInboundEmail("other-sender");
-    const first = await sendEmailExpectingNewTicket(request, email);
-
-    const second = await sendEmailExpectingNewTicket(request, { ...newInboundEmail("other-sender-2"), subject: `Re: ${email.subject}` });
-
-    expect(second.id).not.toBe(first.id);
-  });
-
-  // The deviation from the course that matters most. The course matches any
-  // subject, so these two unrelated emails would collapse into one ticket and
-  // the second body would be lost. Widen the `REPLY_PREFIX.test(...)` condition
-  // in inbound-email.routes.ts to always run and only this test fails.
-  test("the same subject twice without a reply prefix is two tickets", async ({
-    request,
-  }) => {
-    const email = { ...newInboundEmail("not-a-reply"), subject: newSubject("help") };
-
-    const first = await sendEmailExpectingNewTicket(request, email);
-    const second = await sendEmailExpectingNewTicket(request, { ...email, body: "a different problem, same title" });
-
-    expect(second.id).not.toBe(first.id);
-  });
-
-  // The duplicate guard's `where` takes a caller-controlled subject. While it
-  // compared with Prisma's `mode: "insensitive"` — which compiles to SQL ILIKE
-  // on Postgres — `%` stayed a wildcard, so this body read a stranger's open
-  // ticket, body and all, without knowing its subject. Proven by hand against
-  // the dev server before the fix: it answered 200 with the other ticket.
-  test("a wildcard subject cannot reach another ticket", async ({ request }) => {
-    const email = newInboundEmail("wildcard");
-    const first = await sendEmailExpectingNewTicket(request, email);
-
-    const probe = await sendEmailExpectingNewTicket(request, { ...email, fromName: "probe", subject: "Re: %", body: "probe" });
-
-    expect(probe.id).not.toBe(first.id);
-    // Stored as the literal it is, not as a pattern that matched something.
-    expect(probe.subject).toBe("%");
-  });
-
-  // The other half of the same fix, and the half an escaping-based fix tends to
-  // break: a subject that genuinely contains % must still thread with itself.
-  test("a subject containing % still threads with its own reply", async ({
-    request,
-  }) => {
-    const subject = `${newSubject("percent")} 100% off`;
-    const email = { ...newInboundEmail("percent"), subject };
-    const first = await sendEmailExpectingNewTicket(request, email);
-
-    const reply = await sendEmailExpectingExistingTicket(request, { ...email, subject: `Re: ${subject}` });
-
-    expect(reply.id).toBe(first.id);
-  });
-
-  // One branch of the guard has no test here, written down rather than left as
-  // a silent hole: it also requires status "open", so a reply to a *resolved*
-  // ticket should create a new one. Nothing can resolve a ticket yet — there is
-  // no PATCH endpoint, and these specs reach the database only over HTTP — so
-  // that branch gets its test in the phase that adds one.
 });

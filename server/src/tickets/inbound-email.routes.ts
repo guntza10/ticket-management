@@ -3,6 +3,7 @@ import { z } from "zod";
 import prisma from "../db.ts";
 import { sanitizeBodyHtml } from "./sanitize-body-html.ts";
 import { requireWebhookSecret } from "../require-webhook-secret.ts";
+import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
 import { WEBHOOK_ANSWER_FIELDS } from "./ticket-fields.ts";
 
 // Mounted at /api/webhooks/inbound-email by index.ts, so the one path below is
@@ -69,19 +70,31 @@ const EMAIL_HEADER_MAX_LENGTH = 998;
  */
 const BODY_HTML_MAX_LENGTH = 64 * 1024;
 
+// The one character Postgres `text` cannot store, refused on every field here
+// that reaches a column. Without it the value travels to the insert and the
+// driver throws a `DriverAdapterError` — not a `PrismaClientKnownRequestError`,
+// so nothing in this file catches it and the route answers 500 where it
+// promises 400. `.trim()` does not remove it: U+0000 is not JS whitespace.
+const NO_NUL_BYTE = { message: "Must not contain a NUL byte" } as const;
+
 const inboundEmailSchema = z.object({
   from: z.email("Invalid email address").toLowerCase(),
   fromName: z
     .string()
     .trim()
     .min(1, "Sender name is required")
-    .max(EMAIL_HEADER_MAX_LENGTH, "Sender name is too long"),
+    .max(EMAIL_HEADER_MAX_LENGTH, "Sender name is too long")
+    .refine((value) => !hasNulByte(value), NO_NUL_BYTE),
   subject: z
     .string()
     .trim()
     .min(1, "Subject is required")
-    .max(EMAIL_HEADER_MAX_LENGTH, "Subject is too long"),
-  body: z.string().min(1, "Body is required"),
+    .max(EMAIL_HEADER_MAX_LENGTH, "Subject is too long")
+    .refine((value) => !hasNulByte(value), NO_NUL_BYTE),
+  body: z
+    .string()
+    .min(1, "Body is required")
+    .refine((value) => !hasNulByte(value), NO_NUL_BYTE),
   bodyHtml: z
     .string()
     .max(BODY_HTML_MAX_LENGTH, "HTML body is too long")
@@ -118,10 +131,15 @@ router.post("/", async (req, res) => {
   // comparison may not go through `mode: "insensitive"`.
   const subjectNormalized = strippedSubject.toLowerCase();
 
-  // A duplicate guard, not threading. There is no Reply model yet, so a match
-  // answers 200 with the ticket that already exists and writes nothing at all.
+  // Threading, since 2026-11-27. A match appends the follow-up to the ticket it
+  // answers as a `customer` reply and answers 200 with that ticket.
   //
-  // Which is exactly why it only runs when the subject *claims* to be a reply.
+  // **This was a guard rather than threading until then**, and the difference is
+  // the whole of a recorded gap: a match answered 200 and wrote nothing at all,
+  // because there was no `Reply` model, so the customer's second message was
+  // stored nowhere.
+  //
+  // It still only runs when the subject *claims* to be a reply.
   // The course matches any subject, so two unrelated emails a customer happens
   // to title "Help" collapse into one ticket and the second one's body is
   // written nowhere. Creating one ticket too many is a mistake somebody can
@@ -134,8 +152,7 @@ router.post("/", async (req, res) => {
         // Only an open ticket is joined. A reply to one already resolved or
         // closed starts a new ticket instead of reopening it, because reopening
         // is a product decision nobody has made yet — it is deferred in
-        // _resources/project/requirements.md. This is the one condition here
-        // with no spec: nothing can resolve a ticket until PATCH exists.
+        // _resources/project/requirements.md.
         status: "open",
         // Plain equality against the normalised column. Never `subject` with
         // `mode: "insensitive"` — that compiles to ILIKE and hands the caller a
@@ -146,6 +163,41 @@ router.post("/", async (req, res) => {
     });
 
     if (existingTicket) {
+      // **Only the plain-text part, and `email.bodyHtml` is dropped here.**
+      // `Reply` carries no HTML columns — the reasoning is on the model — so a
+      // follow-up loses its formatting, which is a Known-gaps row. Storing the
+      // raw part in a column nothing may render would be worse than dropping
+      // it: schema.prisma says the raw column may be read nowhere, and an
+      // unread raw column is how that rule gets forgotten.
+      //
+      // `senderType: "customer"` and no author: a customer never signs in, so
+      // there is no `user` row to point at. That field is what tells a reader
+      // the null author is the shape rather than a missing join.
+      //
+      // **`ticketId` as a scalar rather than `connect`**, unlike the agent-side
+      // POST in tickets.routes.ts: the ticket was read a line ago, there is no
+      // rule to put in a WHERE, and `connect` would introduce a `P2025` this
+      // handler has no try/catch for — which the file's own "no try/catch"
+      // note depends on staying true. The remaining race, the ticket being
+      // deleted between the read and the write, ends as `P2003` → 500, and
+      // nothing in the app deletes a ticket.
+      //
+      // **No `select` on the create**, which looks like it breaks the
+      // allow-list rule and does not: that rule is about what leaves the
+      // server, and nothing reads this row's result.
+      await prisma.reply.create({
+        data: {
+          body: email.body,
+          senderType: "customer",
+          ticketId: existingTicket.id,
+        },
+      });
+
+      // **The answer is unchanged — still 200 with WEBHOOK_ANSWER_FIELDS.** A
+      // provider is told the delivery landed and which ticket it joined; the
+      // reply's own id has no caller. Keeping the shape also means no fifth
+      // answer shape, so the webhook's existing key-set spec still guards this
+      // branch — and 200 rather than 201 because the *ticket* was not created.
       res.status(200).json({ ticket: existingTicket });
       return;
     }

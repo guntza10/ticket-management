@@ -12,8 +12,11 @@ import {
   ticketListQuerySchema,
   type TicketSortField,
 } from "../../../core/schemas/tickets.ts";
+import { createReplySchema } from "../../../core/schemas/replies.ts";
+import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
 import { PAGE_SIZE } from "../../../core/schemas/pagination.ts";
 import {
+  REPLY_FIELDS,
   TICKET_DETAIL_FIELDS,
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
@@ -335,15 +338,16 @@ const updateTicketSchema = z
     assignedToId: z
       .string()
       // **The one character Postgres `text` cannot store, refused at the edge.**
-      // U+0000 is a legal JSON string and a legal `z.string()`, so without this
-      // it reached `connect` and the driver threw
-      // `invalid byte sequence for encoding "UTF8": 0x00` — a
-      // `DriverAdapterError`, which is **not** a
-      // `PrismaClientKnownRequestError`, so the catch below did not match, the
-      // rethrow ran, and the route answered `500 internal_error` where it
-      // promises 400 or 404 — logging a driver error per request, with no rate
-      // limit in front of it. Found by `security-reviewer` on 2026-11-24,
-      // measured through the route.
+      // Without it, U+0000 reached `connect` and the driver threw a
+      // `DriverAdapterError` the catch below does not match, so the route
+      // answered `500 internal_error` where it promises 400 or 404. Found by
+      // `security-reviewer` on 2026-11-24, measured through the route; the
+      // mechanism is written out in `core/schemas/no-nul-byte.ts`.
+      //
+      // **The predicate is shared** because three fields need it: a search
+      // term, this id, and a reply body. It was a hand-written
+      // `!id.includes("\u0000")` here while only two did, beside a `?search=`
+      // that had no guard at all.
       //
       // It is the same shape as `.max(POSTGRES_INT4_MAX)` above: **a schema bound
       // that is not the column's bound is a 500 waiting in the gap between
@@ -361,7 +365,7 @@ const updateTicketSchema = z
       // `.refine` before `.nullable()`, so unassigning never runs the check —
       // `null` is a value this schema means. `.optional()` goes last for the
       // same reason: an absent key is never checked either.
-      .refine((id) => !id.includes("\u0000"), {
+      .refine((id) => !hasNulByte(id), {
         message: "assignedToId may not contain a NUL byte",
       })
       .nullable()
@@ -518,6 +522,195 @@ router.patch("/:id", async (req, res) => {
 
     // Not ours to interpret — rethrow, or a bug ships as a 400 about an
     // assignee.
+    throw err;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A ticket's thread.
+//
+// **Two routes in this file rather than a `replies.routes.ts`, and the trigger
+// `server/CLAUDE.md` states is what decides it: two guards, not two hundred
+// lines.** Both ask the same question at the door as the three routes above —
+// `requireAuth` alone, because `_resources/project/requirements.md` §1 lists
+// replying to customers for both roles. Three further costs a second file would
+// have paid: `ticketIdParamSchema` and `POSTGRES_INT4_MAX` are module consts
+// here, so a second reader of them would by this repo's own rule earn *them* a
+// third file; the mount `/api/tickets` lives in `index.ts`, so a separate
+// router would either duplicate that prefix or be imported by this one; and
+// splitting on volume would make that bullet's "not two hundred lines" false
+// for the next reader.
+//
+// **The trigger that would split them later**: a reply route needing a guard
+// the three ticket routes do not. Per-row ownership is the likely one — "may
+// this agent reply to this ticket?" is a different question from "is there a
+// session?" — and it is tracked in the root CLAUDE.md's Known gaps.
+//
+// Registered below `/:id`, which Express is fine with: `/:id` matches one path
+// segment, so `/7/replies` was never a candidate for it.
+// ---------------------------------------------------------------------------
+
+// The thread, oldest first.
+//
+// **Its own endpoint rather than a field on `GET /api/tickets/:id`.** That
+// costs a second round trip and a fourth answer shape, and buys three things:
+// the thread gets its own loading and error state in the browser, the detail
+// answer's key-set spec stays about one ticket, and `?page=` has somewhere to
+// live when a thread is long enough to need one.
+//
+// **No `?page=` today, deliberately** — no control offers a page of a thread,
+// which is the same reason `?pageSize=` was left off both lists. It answers the
+// whole thread; the Known-gaps row carries the trigger.
+//
+// **One statement, and `null` is the 404.** Reading the ticket and its replies
+// as one `findUnique` with a nested select is what distinguishes "no such
+// ticket" (404) from "a ticket nobody has answered yet" (`{ replies: [] }`) —
+// a bare `reply.findMany({ where: { ticketId } })` answers `[]` to both. And it
+// is a *read*, so this is a `null` check rather than `catch (P2025)`, for the
+// same reason `GET /api/tickets/:id` above is: `findUnique` answers null and
+// throws nothing, so there is no gap a read before a write would leave open.
+router.get("/:id/replies", async (req, res) => {
+  const parsed = ticketIdParamSchema.safeParse(req.params);
+
+  if (!parsed.success) {
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const ticket = await prisma.ticket.findUnique({
+    where: { id: parsed.data.id },
+    select: {
+      replies: {
+        select: REPLY_FIELDS,
+        // **`id asc` is a second sort key, not a tiebreaker added where one
+        // looked necessary** — the rule the list and both paginated endpoints
+        // already follow. `createdAt @default(now())` means two replies can
+        // share a millisecond and Postgres promises nothing inside an equal
+        // key, so one thread could come back in two different orders. Reachable
+        // rather than theoretical: `prisma/seed.ts` already writes two rows in
+        // one millisecond, and a customer follow-up can land beside an agent's
+        // reply. Ascending beside an ascending primary key, matching
+        // `GET /api/users`.
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
+    },
+  });
+
+  if (!ticket) {
+    res.status(404).json({ error: "ticket_not_found" });
+    return;
+  }
+
+  // `{ replies }` and nothing else. No `total`, because nothing paginates; no
+  // `ticketId`, because the caller sent it.
+  res.json({ replies: ticket.replies });
+});
+
+// An agent's reply.
+//
+// **The first endpoint in the app that needs to know who is calling**, and
+// `server/CLAUDE.md` pre-registered this exact case: the caller comes off
+// `res.locals.session`, which `requireAuth` wrote, and never from a request
+// body or a query parameter. Until now `requireAdmin` was the only reader of
+// that object in the whole server.
+//
+// **It does not touch the ticket.** No status change, no auto-resolve, no
+// transaction — the agent moves the ticket with the Status dropdown that
+// already exists, and `requirements.md` §2's five-state lifecycle (which is
+// where "a reply sent → Resolved" comes from) is deferred as a whole. The
+// visible consequence is that `Ticket.updatedAt` does not move when a reply is
+// posted, so the card says "Last updated" about the last status, category or
+// assignee change while a newer reply sits below it. Recorded as a gap rather
+// than papered over: moving it means writing a second row, which is the
+// transaction this route deliberately does not have.
+//
+// **A `closed` ticket is not refused either**, though `requirements.md` §2
+// calls that state terminal. Half of the rule is already honoured on the other
+// side — the webhook's duplicate guard requires `status: "open"`, so a
+// customer's follow-up to a closed ticket makes a new ticket — and refusing an
+// agent here would make `closed` the one special case in a state graph where
+// every transition is otherwise free. Known gaps carries it with the remedy.
+router.post("/:id/replies", async (req, res) => {
+  const parsedParams = ticketIdParamSchema.safeParse(req.params);
+
+  if (!parsedParams.success) {
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const parsedBody = createReplySchema.safeParse(req.body);
+
+  if (!parsedBody.success) {
+    res.status(400).json({ error: "invalid_body" });
+    return;
+  }
+
+  const id = parsedParams.data.id;
+
+  try {
+    const reply = await prisma.reply.create({
+      data: {
+        body: parsedBody.data.body,
+        // A literal, never read off the body — the decision POST /api/users
+        // makes about `role`. zod strips a `senderType` a caller sends, so a
+        // body asking to impersonate the customer is ignored rather than
+        // refused, and a spec pins that.
+        senderType: "agent",
+        // **The caller, off the session.** A body-supplied `authorId` is not in
+        // the schema, so it never arrives.
+        //
+        // **Both relations go through `connect`, and that is Prisma's choice
+        // rather than this route's.** Writing `authorId` as a scalar beside
+        // `ticket: { connect }` is a `tsc` error: `ReplyCreateInput` and
+        // `ReplyUncheckedCreateInput` are a union, so one object picks either
+        // relation objects or scalar foreign keys for *all* of them, never a
+        // mix. Measured here on 2026-11-27 — `Type '{ connect: … }' is not
+        // assignable to type 'undefined'`, which is the union collapsing to the
+        // unchecked half. So the earlier plan to keep the author scalar in
+        // order to give `P2025` one meaning was not available, and the catch
+        // below handles the ambiguity instead.
+        author: { connect: { id: res.locals.session.user.id } },
+        // `connect`, so *Postgres* refuses a ticket that does not exist — the
+        // shape `delete-user.ts` and the assignment PATCH use. A `findUnique`
+        // first cannot close the gap between itself and the write, and it would
+        // make the catch below look unreachable.
+        ticket: { connect: { id } },
+      },
+      select: REPLY_FIELDS,
+    });
+
+    res.status(201).json({ reply });
+  } catch (err) {
+    // **P2025 can name either row this statement connects**, because both go
+    // through the relation (see the `author` comment above for why that is not
+    // a choice). One diagnostic read tells them apart, the same pattern the
+    // assignment PATCH and `softDeleteUser` use — and for the same reason it is
+    // a read *after* the failed write rather than before it.
+    //
+    // **Where this differs from the PATCH: only one of the two outcomes is the
+    // caller's fault.** A missing ticket is a 404 somebody can act on. A
+    // missing *author* means a session `requireAuth` validated a moment ago
+    // points at no `user` row — which is unreachable today, because this app
+    // only soft-deletes a user and a soft-deleted one is already 401ed. So it
+    // is rethrown rather than reported as a 404: answering "ticket not found"
+    // to a server bug would hide the bug behind a sentence about the ticket.
+    // The day something hard-deletes a user, this is the branch that starts
+    // firing, and a 500 with a log line is the right way to find that out.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      const ticketExists = await prisma.ticket.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+
+      if (!ticketExists) {
+        res.status(404).json({ error: "ticket_not_found" });
+        return;
+      }
+    }
+
     throw err;
   }
 });

@@ -94,6 +94,10 @@ unfinished half named on the line itself
       per enum — in the same URL, so every filter is shareable, refresh-proof and
       undoable with the back button
 - [x] Create ticket detail page
+      - **Grew a Conversation card on 2026-11-27** over two new endpoints,
+        `GET` and `POST /api/tickets/:id/replies`. That is Phase 6 work pulled forward
+        rather than a Phase 4 item — see this file's Phase 6 note. The page was also split
+        into the four things it draws in the same unit.
 
 > **[ours]** This note used to say the create-ticket step would use a manual form as a
 > stand-in for email until Phase 6. **That was our guess and it was wrong** — corrected
@@ -144,12 +148,20 @@ unfinished half named on the line itself
       `multipart/form-data` parser, and a security policy instead of our shared header
       secret (Inbound Parse cannot send custom headers)
 - [ ] Implement outbound email sending when an agent replies
-- [ ] Handle email threading (replies linked to existing tickets)
+- [~] Handle email threading (replies linked to existing tickets) — **partly done
+      2026-11-27**: a customer's follow-up is now linked to its ticket and stored on its
+      thread, by the subject heuristic. What is left is real header-based threading
 
 > **[ours]** The webhook itself already exists (Phase 4). This phase is the provider, the
 > outbound half, and replacing the subject-based duplicate guard with real `Message-ID` /
-> `In-Reply-To` / `References` threading — which needs a `Reply` model and a `messageId`
-> column, neither of which exists yet because nothing sends a message id today.
+> `In-Reply-To` / `References` threading.
+> - **The `Reply` model was pulled out of this phase on 2026-11-27**, because the gap it
+>   was needed for — a matched follow-up being discarded — had been live since the webhook
+>   shipped. So the model and both reply endpoints exist; `messageId` does not, for the
+>   reason it never did: nothing sends a message id to this endpoint yet.
+> - **There is now a reply to send and a button whose word changes.** `ReplyForm` says
+>   "Post reply" and reports "Could not **save** your reply", deliberately, because
+>   nothing is sent to anybody until this phase wires a provider. Both become "send" then.
 
 ## Phase 7 — Dashboard 🟢
 

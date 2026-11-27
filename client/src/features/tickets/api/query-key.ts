@@ -45,10 +45,20 @@ import type { TicketListQuery } from "../../../../../core/schemas/tickets.ts";
  * request path) to buy a canonical key nobody reads. The cost is that
  * `/tickets/007` and `/tickets/427` are two entries for one ticket, which is a
  * duplicate fetch and never a wrong answer.
+ *
+ * **`replies` (2026-11-27) is a third class of key beside `list` and `detail`,
+ * not a child of `detail(id)`** — and that is the decision rather than the
+ * spelling. `[...detail(id), "replies"]` would make "invalidate this ticket's
+ * row but not its thread" unexpressible, and that narrower key is exactly what
+ * `useCreateReply` invalidates: posting a reply writes no column on the
+ * `ticket` row, so refetching the detail would be asking for data that provably
+ * did not change. It takes the id as the same `string` `detail` does, for the
+ * same reason and at the same cost.
  */
 export const ticketKeys = {
   all: () => ["tickets"] as const,
   list: (query: TicketListQuery) =>
     [...ticketKeys.all(), "list", query] as const,
   detail: (id: string) => [...ticketKeys.all(), "detail", id] as const,
+  replies: (id: string) => [...ticketKeys.all(), "replies", id] as const,
 };

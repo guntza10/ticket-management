@@ -122,13 +122,38 @@ not hand-modeled.
 >   `Role` enum and the Postgres type. The display-cased names above are labels, and
 >   labels belong on the client. The finished reference app adds `new` and `processing`;
 >   they arrive with the AI pipeline that moves tickets through them.
-> - **`aiSummary` / `suggestedReply` are not built** (Phase 5), and **`Reply` does not
->   exist yet** — which is why a follow-up email the duplicate guard matches is currently
->   discarded. It arrives in Phase 6 along with `messageId` and real threading.
+> - **`aiSummary` / `suggestedReply` are not built** (Phase 5). **`Reply` arrived on
+>   2026-11-27**, pulled out of Phase 6 because the follow-up it was needed for was
+>   being discarded and that gap had been live for weeks. `messageId` and real RFC 5322
+>   threading stayed in Phase 6, because nothing sends a message id to the webhook yet.
+> - **The built model is two-sided, not "an agent's outbound reply".** It carries
+>   `senderType` (`agent` | `customer`) and a **nullable** `authorId`, because a customer
+>   never signs in and so has no row to point at — the same reason `senderName` and
+>   `senderEmail` are plain columns on `Ticket` rather than a relation. One table holding
+>   both halves is what let the webhook's duplicate guard append a follow-up instead of
+>   throwing it away.
+> - **`sentAt` is `createdAt`.** Nothing sends anything in v1, so a column named `sentAt`
+>   would claim more than the code does — the rule that renamed `PUBLIC_TICKET_FIELDS` to
+>   `WEBHOOK_ANSWER_FIELDS`. It becomes a real *second* column the day a reply is mailed,
+>   because "written" and "sent" are then two different times. There is no `updatedAt`
+>   either: nothing edits a reply, so it would equal `createdAt` on every row.
+> - **`Closed` is not enforced as terminal for an agent** (§2's table). `POST
+>   /api/tickets/:id/replies` accepts a reply on any status, by the same decision
+>   `PATCH /api/tickets/:id` made about transitions. The *customer* half **is** enforced:
+>   the guard requires `status: "open"`, so a follow-up to a closed ticket makes a new
+>   ticket. Known gaps in the root `CLAUDE.md` carries the rest.
+> - **`Resolved` does not happen by replying** in v1. §2's "agent writes & sends →
+>   Resolved" is part of the five-state lifecycle deferred as a whole; posting a reply
+>   writes a reply and nothing else, and the agent moves the ticket with the Status
+>   dropdown. Nothing is sent to anybody yet either.
 > - **Reopen (§"Notes" above) is still deferred.** The guard only matches tickets whose
->   status is `open`, so a reply to a resolved ticket creates a new one.
+>   status is `open`, so a reply to a resolved ticket creates a new one — and that branch
+>   finally has a test, in `e2e/webhook-inbound-email-threading.spec.ts`.
 
 Notes:
 - `status` and `category` map to Prisma **enums**.
 - The `Reply` model keeps conversation history and supports email threading in
   Phase 6; if the course stores replies differently, follow the course.
+  **Built 2026-11-27 and it does differ from the line above**: two-sided rather than
+  agent-only, `createdAt` rather than `sentAt`, and plain text with no HTML columns. The
+  `[ours]` block in §3 says why for each.

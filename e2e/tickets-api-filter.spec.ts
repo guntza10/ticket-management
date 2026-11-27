@@ -384,6 +384,34 @@ test.describe("Tickets API — what filtering refuses and accepts", () => {
     expect(await pastLimit.json()).toEqual({ error: "invalid_query" });
   });
 
+  // **A 400, and this route answered 500 until the shared guard arrived.** Postgres
+  // `text` cannot hold U+0000, so an unrefused one reached Prisma and the
+  // driver threw a `DriverAdapterError` — not a
+  // `PrismaClientKnownRequestError`, so nothing in the route matched it and the
+  // rethrow landed on the 500 handler, logging a driver error per request. Any
+  // signed-in agent could repeat it and there is no rate limit in front of the
+  // app's own routes.
+  //
+  // Proven able to fail before the fix shipped: with `hasNulByte` removed from
+  // `ticketListQuerySchema`, this reads 500.
+  //
+  // The URL is written out rather than built through `params`, because the one
+  // thing under test is the byte that arrives — `%00` is what the Known-gaps
+  // row named and what a caller would actually send.
+  //
+  // `.trim()` does not help here: U+0000 is not JS whitespace, so it survives
+  // every other guard on this field.
+  test("refuses a NUL byte in a search term rather than answering 500", async ({
+    request,
+  }) => {
+    await signInViaApi(request, AGENT);
+
+    const response = await request.get(`${TICKETS_URL}?search=%00`);
+
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_query" });
+  });
+
   // Filtering must not widen what a row carries. The WHERE and the select are
   // two lines of the same Prisma call, and the easiest way to "add filtering"
   // wrongly is to rewrite that call and lose the allow-list.

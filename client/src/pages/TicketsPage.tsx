@@ -2,13 +2,9 @@ import { useTickets } from "@/features/tickets/api/get-tickets";
 import TicketsFilters from "@/features/tickets/components/TicketsFilters";
 import TicketsTable from "@/features/tickets/components/TicketsTable";
 import { useTicketListQuery } from "@/features/tickets/hooks/use-ticket-list-query";
+import ErrorMessage from "@/components/ErrorMessage";
 import NavBar from "@/components/NavBar";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 // The page fetches the list and frames it; the table knows what columns it has
 // and which of its three bodies to show. No CardAction: nothing creates a
@@ -58,7 +54,7 @@ export default function TicketsPage() {
                 refetch leaves the previous rows usable, while the guard below
                 means a failed *first* load — no rows, nothing in flight —
                 renders no table at all. */}
-            {error && <p className="text-destructive mb-4">{error.message}</p>}
+            <ErrorMessage error={error} className="mb-4" />
             {(isPending || data) && (
               <TicketsTable
                 tickets={data?.tickets}
