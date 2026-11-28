@@ -113,29 +113,6 @@ test.describe("Edit user", () => {
     ).toBeVisible();
   });
 
-  test("Save stays disabled until a field differs from the row", async ({
-    page,
-    request,
-  }) => {
-    const created = await createUserViaApi(request, "dirty");
-
-    await gotoRosterPageFor(page, request, created.email);
-    const dialog = await openEditDialog(page, created.name);
-
-    const save = dialog.getByRole("button", { name: "Save", exact: true });
-    // Nothing has changed yet, and a save that writes the row back as it was
-    // would still hash nothing, refetch the roster and look like it worked.
-    await expect(save).toBeDisabled();
-
-    await dialog.getByLabel("Name").fill(`${created.name} Draft`);
-    await expect(save).toBeEnabled();
-
-    // Typed back to what the row already says: this is "differs from the row",
-    // not "has been typed in", which is what defaultValues buys.
-    await dialog.getByLabel("Name").fill(created.name);
-    await expect(save).toBeDisabled();
-  });
-
   test("a taken address reports inline in the dialog that is still open", async ({
     page,
     request,

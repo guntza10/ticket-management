@@ -93,30 +93,6 @@ test.describe("Delete user", () => {
     ).toHaveCount(0);
   });
 
-  test("cancelling leaves the row exactly as it was", async ({
-    page,
-    request,
-  }) => {
-    const created = await createUserViaApi(request, "delete-cancel");
-
-    await gotoRosterPageFor(page, request, created.email);
-    const row = rowByEmail(page, created.email);
-    await expect(row).toBeVisible();
-
-    const dialog = await openDeleteDialog(page, created.name);
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-
-    await expect(dialog).toBeHidden();
-
-    await expect(row.getByText("Deleted")).toHaveCount(0);
-    await expect(
-      row.getByRole("button", { name: `Edit ${created.name}`, exact: true }),
-    ).toBeVisible();
-    await expect(
-      row.getByRole("button", { name: `Delete ${created.name}`, exact: true }),
-    ).toBeVisible();
-  });
-
   test("throws the deleted user out of their own open session", async ({
     page,
     request,

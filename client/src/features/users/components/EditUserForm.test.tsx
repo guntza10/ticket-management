@@ -105,6 +105,14 @@ describe("EditUserForm — the row it opened on", () => {
     type(nameField(), "Renamed");
 
     expect(saveButton()).toBeEnabled();
+
+    // Typed back to what the row already says. The rule is "differs from the
+    // row", not "has been typed in" — a dirty check built on isTouched, or on a
+    // flag set by the first keystroke, leaves Save enabled here and offers a
+    // write that stores the row exactly as it already is.
+    type(nameField(), USER.name);
+
+    expect(saveButton()).toBeDisabled();
   });
 });
 
