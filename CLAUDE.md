@@ -228,6 +228,63 @@ finds out — which is exactly how `route-protection.spec.ts` ended up checking 
 sentence the page no longer had. **In this repo that is reduced to bug fixes
 only** — see **Practice mode** under the loop, which also says what that gives up.
 
+**When an E2E spec is deleted.** The table above says which layer a *new* test goes to and
+says nothing about taking one away, so an E2E spec that a lower layer has since taken over
+stays forever. The trigger: **when a component test is written that proves the same
+sentence an existing E2E spec proves, delete that spec in the same commit** — never in a
+sweep afterwards, which this repo refuses for the reason it refuses any commit touching
+many files and changing no behaviour.
+
+**"The same sentence" is the whole difficulty, and the first wording of this rule got it
+wrong.** It read *"if the server were fake, would what this spec proves still be true? then
+delete it"* — and measured against the suite on 2026-11-28, that would have deleted
+`route-protection.spec.ts`'s redirects. `ProtectedRoute.test.tsx` proves the component
+sends a signed-out visitor to the login page, and neither test needs a server. What the
+spec actually proves is that **`/tickets` is wrapped in that guard inside `App.tsx`**,
+which nothing else asserts anywhere. Same subject, different sentence. So it is two
+questions, in this order:
+
+1. **Name the lower test that proves the same sentence** — the same sentence, not the same
+   area. If no such test can be named, there is nothing to delete.
+2. **Say what the E2E spec adds beyond it.** *"The request reaches the real route"*, *"the
+   row is still there after a reload, so Postgres really holds it"*, *"the route really
+   sits behind the guard"* are all answers, and each one means keep. No answer means
+   delete.
+
+**Question 1 is answered by reading both test bodies, never by comparing their titles**,
+and the audit that produced this rule got that wrong in the same hour it was written.
+Two candidates came out of a title comparison on 2026-11-28; opening them left **one**.
+
+- **Deletable:** `delete-user.spec.ts`'s *"cancelling leaves the row exactly as it was"*.
+  `DeleteUserDialog.test.tsx`'s *"does not delete when the dialog is cancelled"* proves
+  the same sentence, and question 2 has no answer — **nothing crosses to the server on
+  the Cancel path at all**, so there is no wiring to prove, and what a live row looks
+  like is already `UsersTable.test.tsx`'s *"shows a live user with both actions"*.
+- **Not deletable, and the pair reads identical from the titles:** `edit-user.spec.ts`'s
+  *"Save stays disabled until a field differs from the row"* against
+  `EditUserForm.test.tsx`'s *"keeps Save disabled until something actually changes"*. The
+  component test asserts two states — disabled, type, enabled. The spec asserts a third:
+  **type the row's original value back and Save goes disabled again**, which is the
+  difference between `isDirty` and `isTouched`. Swap one for the other and the component
+  test stays green while the spec goes red, so the lower test proves the weaker sentence
+  and question 1 says no. **The fix is two steps, not a deletion** — and both were taken
+  on the day this rule was written: the third assertion went into the component test
+  (proven able to fail against a dirty check that latches on the first keystroke, where
+  the two older assertions stay green), and the spec was then deletable and was deleted.
+
+**Two out of 82 is the number to quote when somebody proposes a sweep** — one deletable
+outright, one after a single assertion moved down a layer. The suite went 314 → 312. The
+browser layer here is already lean, because every unit since the ticket list pushed
+coverage downward (the **top-heavy** row holds the per-unit counts), and the **232**
+API-level specs are out of scope entirely: a status code, a field allow-list and a
+`deletedAt` filter inside a `connect` need a real server and a real database, and no
+component test reaches them.
+
+**Count with the runner, not with `grep`.** The audit first reported 276 E2E specs from
+`grep -c "test("`, which misses every case a loop generates — `?page=0|-1|1.5|abc|(empty)`
+is five tests from one `test()` call. `npx playwright test --list` is the count that is
+true, and `npm run test:client` is the other one.
+
 **Running them:** before proposing a commit that touched `client/`, run
 `npm run test:client`. Run `npm run test:e2e` when the change could affect a flow a user
 walks through — it needs Postgres up, so check first and say so if it isn't. Never report
@@ -856,16 +913,59 @@ go into `_setup-kit/` until a second project has actually used it.
    The list itself: ordered the way the code connects — schema → endpoint → auth →
    client — saying per file whether to read the whole thing or only the diff, flagging
    anything done differently from what was agreed, and splitting proven from assumed.
-   Whatever it turns up is applied before step 4 starts.
-4. **Tests, reviewers, docs — one block (Claude).** The tests **Which test a change
-   needs** calls for, each one proven able to fail; then the reviewers; then any
-   CLAUDE.md line this work has just made wrong. Ends with two things and **no fix
-   applied**: a short summary of what each test covers, and the finding list below.
+   **No test files in it** (2026-11-28): the user delegates the tests and does not read
+   them, so a filename he will not open is noise in a reading list. What that used to buy
+   — seeing what was covered — is step 4's summary, which is why dropping it is safe now
+   and was not in 2026-11-08: that summary did not exist as a piece of its own until the
+   review was split in two. Whatever the list turns up is applied before step 4 starts.
+4. **Reviewers, fixes, tests, docs (Claude)** — three sub-steps, and their order is one
+   rule applied three times: **a reader runs when what it reads is finished, and no
+   writer runs while a reader is reading.**
 
-   **The finding list, and the user is the one who decides what gets fixed.** One block
-   per finding, grouped by where it came from — a **test that went red**,
-   `clean-code-reviewer`, `security-reviewer`, the Standards reviewer — and each block
-   answers three things: **what is wrong**, in a sentence, with the file and the line;
+   **4a — read the implementation, which is finished.** `clean-code-reviewer` and
+   `security-reviewer` at once, read-only. Ends with the **finding list** below and **no
+   fix applied**. Then stop and wait.
+
+   **4b — write, with no reader running.** Apply what the user decided, then the tests
+   **Which test a change needs** calls for, then any CLAUDE.md line this work has made
+   wrong, then run every gate again.
+
+   **4c — read what 4b produced.** `clean-code-reviewer` a second time, scoped to the
+   test files, and `mattpocock-skills:code-review`, which needs code, tests and docs all
+   present to judge either of its axes. Ends with the grouped coverage summary and a
+   second finding list. **4c is not a new stop** — it lands on the step 5 boundary, where
+   the user is stopping anyway.
+
+   **Tests moved behind the reviewers on 2026-11-28, and the reason was already written
+   down one section below**: a spec is the expensive, brittle artifact, so feedback that
+   renames a component or changes an endpoint's field set invalidates every spec
+   asserting the old shape. That sentence had only ever been applied to step 3. **It was
+   costing a second test-writing pass in two of the three units before it changed** —
+   assignment wrote three specs *"after the reviewers read the code"*, and replies wrote
+   four component specs that *"the reviewers asked for"*. So this is one pass where there
+   were two, not an extra step.
+
+   **What it costs, stated because a change with no cost stated is suspicious:** while
+   the user is answering the 4a finding list, the tree holds implementation and no tests
+   at all. The gate that creates that wait already existed; this makes the wait hold
+   more. `Practice/CLAUDE.md` already says what to do about it — commit and amend rather
+   than leave a big tree uncommitted across turns.
+
+   **The coverage summary is grouped by what a test has to boot**, with a count per group:
+   **component** tests (Vitest, no server), **API-level** specs (the real server, no
+   browser), **browser** specs (Playwright driving a page). One line per test under its
+   group, saying what it covers. The grouping is not presentation — it is the measurement
+   the **top-heavy** row in **Known gaps** is kept on, and that row has been fed by hand
+   from every unit's counts since the ticket list, so an ungrouped summary means somebody
+   recounts before the row can be updated. **Asked for on 2026-11-28**, when this step
+   said only "a short summary of what each test covers".
+
+   **The finding list, and the user is the one who decides what gets fixed.** There are
+   two of them and they carry different sources: **4a's** holds `clean-code-reviewer` and
+   `security-reviewer`, **4c's** holds `clean-code-reviewer` over the test files, the
+   Standards reviewer, and any **test that went red**. Both are written the same way —
+   one block per finding, grouped by where it came from, and each block answers three
+   things: **what is wrong**, in a sentence, with the file and the line;
    **what the fix is**, concretely enough to picture, not "address the finding"; and
    **which of three routes it takes** — folded into this unit's commit, a `fix:` commit
    of its own, or a **Known gaps** row with a trigger and no code change at all. Then
@@ -906,9 +1006,13 @@ go into `_setup-kit/` until a second project has actually used it.
    was deciding between the reviewers finishing and the commit, and the honest answer
    was nothing.
 
-   **Three reviewers, and they do not overlap.** Run all three once the writers are
-   done — they are read-only, so they can go at once:
-   - `clean-code-reviewer` — the subjective quality of the code itself.
+   **Three reviewers, and they do not overlap.** They no longer all run at one moment:
+   the two that read the implementation go in **4a**, and the one that has to read code,
+   tests and docs together goes in **4c**.
+   - `clean-code-reviewer` — the subjective quality of the code itself. **Runs twice**:
+     in 4a over the implementation, and in 4c scoped to the test files, which is the only
+     thing that keeps a convention like *assert against the rendered header count, not
+     against `5`* under review now that the user does not read tests.
    - `mattpocock-skills:code-review` — two axes ours has no concept of: whether a
      **documented standard was rewritten** to permit the change, and whether the change
      **matches what was asked**. It takes a **fixed point** (the commit before the work)
@@ -932,7 +1036,19 @@ go into `_setup-kit/` until a second project has actually used it.
      Known-gaps row, and a **Status** paragraph claiming `UsersTable` was built on
      TanStack Table before that work had been done. Both are prose the code does not
      back, and ours had no reason to look.
-   - `security-reviewer` — only when the change touched auth or an endpoint.
+   - `security-reviewer` — **4a**, and only when the change touched auth or an endpoint.
+
+     **`mattpocock-skills:code-review` runs in 4c and not in 4a**, because both of its
+     axes read things 4b produces: a standard is rewritten in a `.md` file, and *"did the
+     change bring what was asked"* includes the tests the table above calls for. Run it
+     in 4a and it reports a missing API spec on every unit, which is a false positive
+     that teaches somebody to skim the finding list. **The risk it takes on by running
+     late**: a Spec-axis finding that needs new *implementation* would arrive after the
+     tests are written, which is the thing 4a exists to prevent. Measured before
+     accepting it — its three findings in this repo have all been prose or a missing
+     test (a stale Known-gaps row, a **Status** paragraph claiming work not done, and a
+     `CLAUDE.md` sentence claiming a spec existed), never an implementation gap. **The
+     first time it finds one, come back to this paragraph.**
 
    **One agent holds the tree at a time, and this is the step where that bites.**
    Proving a test can fail means breaking the code it guards and restoring it, so for
@@ -950,16 +1066,23 @@ go into `_setup-kit/` until a second project has actually used it.
 5. **Recheck, then commit (the user).** Drive the app properly now that the code is
    stable, and say when to commit.
 
-**Why the code review comes before the tests.** The review is the cheap filter and a spec
-is the expensive, brittle artifact: feedback that changes an endpoint's field set or
-renames a component invalidates every spec asserting the old shape. It is the same reason
-step 2 sits where it does. Worth recording because the first version of this section
-argued the opposite — it put tests first so the one list could carry test summaries, which
-traded the ordering away for something step 4 can hand over by itself.
+**Why every review comes before the tests.** The review is the cheap filter and a spec is
+the expensive, brittle artifact: feedback that changes an endpoint's field set or renames
+a component invalidates every spec asserting the old shape. It is the same reason step 2
+sits where it does. Worth recording because the first version of this section argued the
+opposite — it put tests first so the one list could carry test summaries, which traded the
+ordering away for something step 4 can hand over by itself.
 
-**So the review arrives in two pieces, by request:** the ordered code list at step 3, the
-test-coverage summary at step 4. One list holding both cannot exist before the tests do,
-and waiting for them is what pushed the code review too late.
+**This used to say "the code review", meaning step 3's list only, and step 4 did the
+opposite inside itself** — tests, then the reviewers. Corrected 2026-11-28: the sentence
+is about the cost of rewriting specs, and that cost does not care whether the feedback
+came from the user reading a diff or from an agent reading the same code.
+
+**So the review arrives in three pieces, by request:** the ordered code list at step 3,
+then the grouped test-coverage summary and the finding list at step 4. One list holding
+all of them cannot exist before the tests do, and waiting for them is what pushed the code
+review too late. It read "two pieces" until 2026-11-28, when the finding list became the
+third.
 
 **A "shape check" is not a step of its own.** Reading what was created and where it was
 put is the first thing step 3's ordering hands you.
@@ -995,7 +1118,9 @@ from having forgotten the step.
   findings on the way back. **Given up: nothing.** It is the same work, just not held in
   front of a person. **What this does not reduce is the finding list** — the reviewers
   run unattended, their findings are still written up, and they still wait, so the thing
-  read on the way back is that list with nothing fixed yet.
+  read on the way back is that list with nothing fixed yet. **Since 2026-11-28 "go on to
+  the next lesson" means after 4a's finding list is sent**, not after the unit is
+  finished: 4b has not run, so the tests do not exist yet either.
 - **`mattpocock-skills:code-review` when the unit edited a `.md` file**, rather than
   every unit. Both of its axes read prose — whether a documented standard was rewritten
   to permit the change, and whether the change matches the approved plan — so a unit that
