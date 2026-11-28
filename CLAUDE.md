@@ -9,7 +9,7 @@ resolve tickets; admins additionally manage agent accounts and roles. Monorepo v
 [`server/CLAUDE.md`](server/CLAUDE.md).** This file holds the shared, monorepo-level rules.
 
 **This repo runs step 4 of the loop reduced — see [Practice mode](#practice-mode--what-this-repo-actually-runs).**
-It is practice and learning, never deployed, so four things are deliberately skipped and
+It is practice and learning, never deployed, so five things are deliberately skipped and
 one of them (a three-line **Status** entry) is contradicted by every long entry sitting
 below it. Read that section before step 4, not after. The pointer is up here because the
 section is 700 lines down and a rule nobody reaches is not a rule.
@@ -859,8 +859,52 @@ go into `_setup-kit/` until a second project has actually used it.
    Whatever it turns up is applied before step 4 starts.
 4. **Tests, reviewers, docs — one block (Claude).** The tests **Which test a change
    needs** calls for, each one proven able to fail; then the reviewers; then any
-   CLAUDE.md line this work has just made wrong. Ends with a short summary of what each
-   test covers.
+   CLAUDE.md line this work has just made wrong. Ends with two things and **no fix
+   applied**: a short summary of what each test covers, and the finding list below.
+
+   **The finding list, and the user is the one who decides what gets fixed.** One block
+   per finding, grouped by where it came from — a **test that went red**,
+   `clean-code-reviewer`, `security-reviewer`, the Standards reviewer — and each block
+   answers three things: **what is wrong**, in a sentence, with the file and the line;
+   **what the fix is**, concretely enough to picture, not "address the finding"; and
+   **which of three routes it takes** — folded into this unit's commit, a `fix:` commit
+   of its own, or a **Known gaps** row with a trigger and no code change at all. Then
+   stop. The user answers per finding, the answers are applied, and the gates run
+   **again**: anything applied after a suite ran leaves the result on screen stale, and
+   "should pass" is not a result.
+
+   **A security finding carries three extra lines, and the user asked for them on
+   2026-11-28** after saying he could not tell why a security fix was needed. Dropping
+   `security-reviewer` was the alternative he weighed, and what it would have cost is the
+   group of findings that are **not** security at all: a NUL byte, an `int4` overflow and
+   a malformed JSON body each made a route answer `500` where it promises `400` or `404`,
+   and nothing else here looks for those — `clean-code-reviewer` reads quality rather
+   than requests, and nobody writes a test that sends `\u0000`. So the reviewer stays,
+   and its findings have to arrive legible:
+   - **The request that triggers it**, as a `curl` that can be pasted and run — not a
+     description of one.
+   - **What the route answers now, against what it promises.** That one line is what
+     makes a contract finding understandable with no security background, and most of
+     them are contract findings.
+   - **Which kind it is — a contract bug or security-domain — and if it is the second,
+     the name of the class** ("pattern injection", "stored XSS", "prompt injection"), so
+     there is a term to go and study rather than a fix to copy. What each kind then costs
+     is a property of the repo rather than of the loop, so this one's answer lives in
+     **Practice mode**, not here.
+
+   A finding that turns out to be **false** is listed too, marked disproved and why,
+   rather than dropped. The habit **open the file before believing a finding about it**
+   is what produces that line, and dropping it silently hides that the check happened.
+
+   **Written down 2026-11-28, on the user's request, and the gap it closes has the same
+   shape as step 3's.** Step 4 used to report its fixes as already applied — the Status
+   entry for assignment reads *"Three things came out of the reviewers and all three are
+   fixed in this unit"*, which is a sentence written after the fact. So the only finding
+   the user was ever offered a say in was the one Claude proposed **not** to fix, which
+   is how two Known-gaps rows came to be "recorded rather than fixed by the user's call"
+   on 2026-11-28 while every other finding that day was fixed unasked. He asked what he
+   was deciding between the reviewers finishing and the commit, and the honest answer
+   was nothing.
 
    **Three reviewers, and they do not overlap.** Run all three once the writers are
    done — they are read-only, so they can go at once:
@@ -949,7 +993,9 @@ from having forgotten the step.
   every writer has finished — the ordering inside step 4 is unchanged and still matters
   for the reason recorded there — start them and go on to the next lesson; read the
   findings on the way back. **Given up: nothing.** It is the same work, just not held in
-  front of a person.
+  front of a person. **What this does not reduce is the finding list** — the reviewers
+  run unattended, their findings are still written up, and they still wait, so the thing
+  read on the way back is that list with nothing fixed yet.
 - **`mattpocock-skills:code-review` when the unit edited a `.md` file**, rather than
   every unit. Both of its axes read prose — whether a documented standard was rewritten
   to permit the change, and whether the change matches the approved plan — so a unit that
@@ -958,10 +1004,28 @@ from having forgotten the step.
   reduced: it is the one that reads the TypeScript, and reading the code is the point of
   the exercise.
 
+- **A security-domain finding is recorded, not fixed.** Step 4 makes every security
+  finding label itself a contract bug or security-domain. A contract bug is fixed the
+  ordinary way — a route answering `500` where it promises `400` is a bug by this repo's
+  own table, whoever found it. A security-domain one becomes a **Known gaps** row with a
+  trigger and the class named, unless the user asks for the fix. What licenses it is the
+  threat model — never deployed, no real users, no real data — and it is already what
+  happened by hand on 2026-11-28, when two measured findings were *"recorded rather than
+  fixed by the user's call"*. **Given up:** closing a hole while it is in front of you.
+  From here the row has to be reread before anything happens, and a row whose trigger
+  nobody hits is a row nobody acts on. Affordable because the class is named in the row,
+  which is the point: the user means to study security as its own subject rather than
+  absorb it one unexplained fix at a time, and **Known gaps** is then the reading list.
+  **What would end this one: Phase 5's AI features**, where prompt injection is a class
+  nothing in the repo covers — the security-review row under **Known gaps** already names
+  it as a reason to revisit, and this reduction is the second thing it would overturn.
+
 **Deliberately not reduced:** which tests a change needs (the table stands — an endpoint
-still gets an API spec), the step 3 code list, and the ordering of step 4. The first is
-what makes the code safe to keep changing across sessions; the second and third are where
-the learning is.
+still gets an API spec), the step 3 code list, the **step 4 finding list**, and the
+ordering of step 4. The first is what makes the code safe to keep changing across
+sessions; the rest are where the learning is — and the finding list is the one the user
+asked for by name on 2026-11-28, so a session that drops it in this mode's name has the
+reduction backwards.
 
 **There is no switch and nothing to type.** The mode is a property of the repo, not of a
 session: this file is loaded only by work inside `ticket-management/`, so these
