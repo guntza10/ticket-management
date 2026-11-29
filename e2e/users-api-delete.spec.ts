@@ -6,7 +6,11 @@ import {
   CLIENT_ORIGIN,
   signInViaApi,
 } from "./support/auth";
-import { TICKETS_URL } from "./support/tickets";
+import {
+  newInboundEmail,
+  sendEmailExpectingNewTicket,
+} from "./support/inbound-email";
+import { assignTicket, readTicket, TICKETS_URL } from "./support/tickets";
 import {
   ALLOWED_FIELDS,
   createUserViaApi,
@@ -112,6 +116,37 @@ test.describe("Users API — deleting", () => {
     } finally {
       await theirs.dispose();
     }
+  });
+
+  test("deleting a user hands their tickets back to the shared pool", async ({
+    request,
+  }) => {
+    const created = await sendEmailExpectingNewTicket(
+      request,
+      newInboundEmail("delete-unassign"),
+    );
+
+    await signInViaApi(request, ADMIN);
+    const user = await createUserViaApi(request, "delete-unassign");
+
+    // Proven assigned first, or the assertion below passes against a ticket
+    // that was never in anybody's hands.
+    const assigned = await assignTicket(request, created.id, user.id);
+    expect(assigned.status()).toBe(200);
+    expect((await assigned.json()).ticket.assignedTo).toEqual({
+      id: user.id,
+      name: user.name,
+    });
+
+    const deleted = await request.delete(`${API_URL}/api/users/${user.id}`);
+    expect(deleted.status()).toBe(200);
+
+    // Read the ticket back rather than trust the delete's own answer: that one
+    // describes the user, and this is a claim about a different table. A
+    // ticket still naming somebody who has gone reads as "handled" on screen,
+    // because the assignee list hides deleted accounts, so nobody picks it up.
+    const after = await readTicket(request, created.id);
+    expect((await after.json()).ticket.assignedTo).toBeNull();
   });
 
   test("DELETE /api/users/:id is 403 for an admin", async ({ request }) => {

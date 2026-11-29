@@ -53,9 +53,10 @@ function renderControl(ticket: AssignableTicket = UNASSIGNED_TICKET) {
  * Radix rather than a preference.** While a Select is closed its items are
  * mounted into a detached node, so `screen.getByText("Ana Agent")` finds
  * nothing even when that option exists — the one item whose `value` matches
- * portals its text into the trigger. Which is exactly what makes the
- * `withCurrentAssignee` test below able to fail: a value with no matching item
- * leaves the trigger blank.
+ * portals its text into the trigger. So reading a name off the trigger asserts
+ * two things at once: that the option is in the list, and that it is the
+ * selected one. A `value` matching no item leaves the trigger blank rather than
+ * falling back to anything, so these assertions cannot pass vacuously.
  */
 function trigger() {
   return screen.getByRole("combobox", CONTROL);
@@ -97,21 +98,6 @@ describe("AssigneeSelect", () => {
 
     await waitFor(() => {
       expect(trigger()).toHaveTextContent("Ben Agent");
-    });
-  });
-
-  it("still names an assignee the endpoint no longer offers", async () => {
-    // The state `withCurrentAssignee` exists for, and it is reachable today:
-    // `GET /api/agents` leaves out soft-deleted accounts while deleting a user
-    // does not clear the tickets they hold. Without the function the trigger
-    // sits blank on a ticket that *is* assigned, which reads as the opposite of
-    // the truth — the one thing an admin needs to see before handing it on.
-    answerWith(AGENTS);
-
-    renderControl({ id: 7, assignedTo: { id: "u-dana", name: "Dana Deleted" } });
-
-    await waitFor(() => {
-      expect(trigger()).toHaveTextContent("Dana Deleted");
     });
   });
 

@@ -575,7 +575,8 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     where splitting a page makes it worse, which is the skeleton: it and the card it
     stands in for must agree on a shape, so they go in **one** file with a test on the
     agreement rather than becoming two.
-    Four details are load-bearing.
+    Three details are load-bearing — **four until 2026-11-29**, when the fourth became
+    unreachable; it is kept below the other three because the reasoning is worth having.
     **It renders its own `<dt>`/`<dd>` pair**, unlike its three siblings in the page's
     `<dl>`, so the visible words "Assigned to" are a real `<label htmlFor>` pointing at
     the trigger. `TicketsFilters` has to use an `sr-only` label because a toolbar has no
@@ -586,14 +587,19 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     **The value is the server's answer, never local state.** There is no optimistic
     update: the trigger shows the old name until the refetch lands, which is staleness
     rather than fiction, and `disabled` is what says work is happening.
-    **`withCurrentAssignee` adds the person back when the endpoint left them out**, and
-    this is reachable today rather than defensive: `GET /api/agents` filters
-    soft-deleted accounts out while deleting a user does not clear the tickets they
-    hold, and Radix renders a **blank** trigger for a `value` with no matching item — so
-    without it a ticket that *is* assigned reads as "nobody has picked this up". It
-    opens no way to write that was not there before, because the person is an option only
-    while they are the current value and Radix does not fire `onValueChange` for the
-    value already selected.
+    **`withCurrentAssignee` is gone, and what removed it was a server change rather
+    than a second look at the client** (2026-11-29). It added the current assignee back
+    as an option when `GET /api/agents` left them out, because that endpoint filters
+    soft-deleted accounts while Radix renders a **blank** trigger for a `value` with no
+    matching item — so a ticket that *was* assigned read as "nobody has picked this up".
+    `DELETE /api/users/:id` now clears the tickets that account held, so the state cannot
+    occur: the write already refused a deleted assignee, and both ends are closed.
+    **The lesson is the one the whole file keeps relearning in the other direction** —
+    this was a correct, tested, reachable branch, and the right fix was one layer down,
+    where the bad state was being created. A component compensating for a state the
+    server should not produce is worth one question before it is written: *can the state
+    simply not exist?* `options` is now `agents ?? []` with a comment saying why an empty
+    trigger is unreachable, so nobody adds the compensation back.
     **What it *does* now share with `TicketFieldSelect`, and nothing enforces it:** the
     chrome of one row in that `<dl>` — a `<div>` holding a `<dt>` with a real
     `<label htmlFor={useId()}>`, a `<dd>`, a `SelectTrigger` with the same width class,

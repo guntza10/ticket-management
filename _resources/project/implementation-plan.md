@@ -38,8 +38,11 @@ unfinished half named on the line itself
 - [x] Implement edit user API endpoint — `PATCH /api/users/:id`, admin-only, a
       blank password leaves the existing one alone
 - [x] Implement delete user API endpoint — `DELETE /api/users/:id`, admin-only,
-      **soft delete**; admins are undeletable, and the deleted user is signed out and
-      refused a new sign-in
+      **soft delete**; admins are undeletable, the deleted user is signed out and
+      refused a new sign-in, and **any ticket they were holding goes back to the shared
+      pool** (added 2026-11-29, from the reference project — the assignee list hides a
+      deleted account, so a ticket still naming one read as assigned while nobody was
+      on it)
 - [x] Add role-based access control (admin vs agent) — `requireAdmin` (403);
       apply it to each new **admin-only** endpoint as it lands — narrowed 2026-11-08,
       because it read as an instruction to put `requireAdmin` on everything, and

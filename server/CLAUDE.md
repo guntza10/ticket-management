@@ -333,6 +333,29 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   - No test can tell those two wipes apart; removing either alone leaves the suite
     green, and only removing both turns it red. That is written in the file so neither
     reads as dead code.
+- **Their tickets are handed back to the shared pool, in the same transaction**
+  (2026-11-29) — `ticket.updateMany({ where: { assignedToId: id }, data: { assignedToId: null } })`.
+  This is the one place the course's reference project is ahead of this repo and the
+  argument it wins on is the product's, not the schema's: `GET /api/agents` hides a
+  deleted account, so a ticket left pointing at one still reads *assigned* on screen
+  while the person is gone — and a ticket that looks handled is a ticket nobody picks
+  up. Losing "who used to hold it" is the cheaper half of that trade, and nothing
+  recorded it anyway.
+  - **It sits after the `user.update`, not beside it**, because that write is the guard:
+    an admin, a missing row and an already-deleted row all raise `P2025` there, and none
+    of them may clear a column. The reference project runs it outside any transaction,
+    which it can because that route has none.
+  - **It closed half of a recorded leak rather than only adding behaviour.**
+    `TICKET_DETAIL_FIELDS` selects `assignedTo` with no `deletedAt` filter, so a
+    soft-deleted agent's name used to reach any agent through a ticket. No ticket can
+    point at one now, so that half is gone — and the Known-gaps remedy that said *not*
+    to filter the relation lost the reason it gave, which was that the dropdown needed
+    the name. The reply thread's author is the half that remains, and it cannot be fixed
+    this way: a reply has to survive its author leaving.
+  - **What it made unreachable on the client:** the assignee dropdown used to add a
+    missing person back so the trigger would not sit blank, and nothing can produce that
+    state now — the write refuses a deleted assignee and this clears the column. That
+    function and its test are gone.
 - **Signing back in is refused separately, in `auth.ts`.** A soft delete leaves the
   `user` row and its credential `account` row untouched, so the password still verifies
   — without this, deleting someone only logs them out until they type it again. This is

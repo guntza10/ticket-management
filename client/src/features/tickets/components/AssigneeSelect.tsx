@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useUpdateTicket } from "../api/update-ticket";
-import { useAgents, type Agent } from "../api/get-agents";
+import { useAgents } from "../api/get-agents";
 import type { TicketDetail } from "../api/get-ticket";
 
 /**
@@ -72,7 +72,12 @@ export default function AssigneeSelect({
     isError: hasAssignFailed,
   } = useUpdateTicket(ticket.id);
 
-  const options = withCurrentAssignee(agents ?? [], ticket.assignedTo);
+  // The endpoint's list is the whole list. It hides soft-deleted accounts, and
+  // nothing can leave a ticket pointing at one: the write refuses a deleted
+  // assignee, and deleting a user hands their tickets back to the pool. So a
+  // `value` with no matching item — which Radix draws as an empty trigger — is
+  // unreachable, and this used to add the missing person back to prevent it.
+  const options = agents ?? [];
 
   function handleChange(next: string) {
     // Looked up in the real list rather than cast, the way `FilterSelect` does
@@ -140,42 +145,4 @@ export default function AssigneeSelect({
       </dd>
     </div>
   );
-}
-
-/**
- * The agent list, with the person currently holding the ticket added back if the
- * endpoint left them out.
- *
- * **This is reachable today and the empty trigger it prevents would read as a
- * lie.** `GET /api/agents` filters out soft-deleted accounts, while deleting a
- * user does not clear the tickets they hold — so a ticket can name somebody the
- * list no longer offers. Radix shows nothing at all for a `value` with no
- * matching item, so without this the control would sit blank on a ticket that
- * *is* assigned, which reads as "nobody has picked this up" — the opposite of
- * what an admin needs to see before handing it to somebody still here.
- *
- * **It opens no way to write that was not there before, and two facts are what
- * make that true.** The person it adds is an option *only* while they are the
- * current value — the last branch below is the one thing that adds them — and
- * Radix will not fire `onValueChange` for the value already selected:
- * `useControllableState` calls `onChange` only when the next value differs from
- * `prop` (read from its source on 2026-11-24), and this Select is controlled.
- * So choosing the deleted person again is a no-op rather than a `PATCH` the
- * server answers `invalid_assignee`. Assigning somebody else does not leave a
- * way back either: once the ticket names a live agent this function stops
- * adding anybody, so the deleted one is gone from the list. That refusal is
- * still reachable — by hand, and by the race the route's own comment names, a
- * deletion landing between `GET /api/agents` and the click, where the id came
- * from `agents` itself rather than from here.
- *
- * Appended rather than prepended, so the ordinary list keeps the server's
- * ordering and the odd one out is not mistaken for the first choice.
- */
-function withCurrentAssignee(
-  agents: Agent[],
-  assignedTo: Agent | null,
-): Agent[] {
-  if (assignedTo === null) return agents;
-  if (agents.some((agent) => agent.id === assignedTo.id)) return agents;
-  return [...agents, assignedTo];
 }

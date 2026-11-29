@@ -18,12 +18,13 @@ type SoftDeletedUser = Prisma.UserGetPayload<{
 }>;
 
 /**
- * Stamps `deletedAt` instead of removing the row, and — this is part of the
- * contract, not a side effect — **wipes that user's sessions**, so the cookie
- * they are holding stops resolving immediately. A caller that only wanted a
+ * Stamps `deletedAt` instead of removing the row, and — both part of the
+ * contract rather than side effects — **wipes that user's sessions** and
+ * **hands their tickets back to the shared pool**. A caller that only wanted a
  * flag set would be surprised; there is no such caller, and there should not
- * be one: a user marked deleted who is still signed in is the exact state this
- * endpoint exists to prevent.
+ * be one. Each of the two is the state this endpoint exists to prevent: a user
+ * marked deleted who is still signed in, and a queue where somebody who has
+ * left still appears to be working tickets.
  *
  * Signing back in is refused separately, in `auth.ts` — the row and its
  * credential `account` both survive a soft delete, so the password still
@@ -42,6 +43,20 @@ export async function softDeleteUser(id: string): Promise<SoftDeleteResult> {
         where: { id, role: { not: "admin" }, deletedAt: null },
         data: { deletedAt: new Date() },
         select: PUBLIC_USER_FIELDS,
+      });
+
+      // **Their tickets go back to the shared pool.** `GET /api/agents` hides
+      // a deleted account, so a ticket left pointing at one still reads as
+      // "somebody is on this" while that person is gone — and a ticket that
+      // looks handled is a ticket nobody picks up. Losing "who used to hold
+      // it" is the cheaper half of that trade; nothing records it anyway.
+      //
+      // After the `update` above rather than beside it, because that write is
+      // the guard: an admin, a missing row and an already-deleted row all
+      // raise P2025 there, and none of them may clear a column.
+      await tx.ticket.updateMany({
+        where: { assignedToId: id },
+        data: { assignedToId: null },
       });
 
       // In the transaction on purpose: a row flagged as deleted whose sessions
