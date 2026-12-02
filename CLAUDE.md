@@ -930,6 +930,38 @@ go into `_setup-kit/` until a second project has actually used it.
    **Which test a change needs** calls for, then any CLAUDE.md line this work has made
    wrong, then run every gate again.
 
+   **No test is created before 4b — none, at any step, however convenient.** Not a
+   component test while the component is on screen, not an API spec while the route is
+   fresh, not a browser spec after a green smoke pass. A unit sitting at step 1, 2 or 3
+   has exactly as many test files as it had before it started.
+
+   **The single exception is repair, not creation: an existing test the change has made
+   false is fixed where it broke, not in 4b.** The line between the two is *new* versus
+   *already there*: a test this unit owes is 4b's, a
+   test that passed yesterday and asserts something the change just made untrue is part
+   of the change, the same way a `CLAUDE.md` line is. Three conditions, and the second
+   is the one that makes this safe rather than convenient:
+   - **Say it in the turn that does it**, naming each test and what it now proves.
+   - **Rewrite the sentence, never the assertion alone.** A test edited until it passes
+     is a test that has stopped saying anything, and nobody is reading it — the user
+     delegates tests and does not read them, so this rule is the only thing standing
+     between "the suite is green" and "the suite is green and means something".
+   - **A test that is merely inconvenient is not false.** If it still states something
+     true, it stays red and goes to the finding list as a disagreement about the
+     change, not as a repair.
+
+   **Decided 2026-12-01, by the user, and the argument against it is recorded because
+   it is a good one.** He noticed a test file touched before step 4 and asked whether
+   that broke the loop's own consistency — correctly, since the reason tests sit behind
+   the reviewers is that feedback invalidates specs, and a repaired test encodes the
+   very decision 4a might overturn. The three tests in question encoded *"both buttons
+   are disabled while the box is empty"*, which is exactly a thing a reviewer can
+   argue. What decided it the other way is what the alternative costs: the user reads
+   the step 3 list against a red suite, and "gates green" — the sentence this repo
+   refuses to say without having run them — becomes unavailable for the whole stop.
+   The waste is real and bounded at a handful of tests; the gap in the report is not
+   bounded at all.
+
    **4c — read what 4b produced.** `clean-code-reviewer` a second time, scoped to the
    test files, and `mattpocock-skills:code-review`, which needs code, tests and docs all
    present to judge either of its axes. Ends with the grouped coverage summary and a
