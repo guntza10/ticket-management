@@ -23,7 +23,13 @@ import { hasNulByte } from "./no-nul-byte.ts";
 // never a 500. The rule "a schema bound that is not the column's bound is a 500
 // waiting in the gap between them" is about the other direction, and
 // `hasNulByte` below is this schema's half of it.
-const REPLY_BODY_MAX_LENGTH = 64 * 1024;
+//
+// **Exported since a draft on its way to a model is bounded by it too.** That
+// reader is not storing anything, so it does not need this cap for the reason
+// above — it needs it because polishing text longer than a reply may be is work
+// whose result nobody could post. Same number, second reason, which is why this
+// is one const and not two.
+export const REPLY_BODY_MAX_LENGTH = 64 * 1024;
 
 /**
  * One reply an agent is posting.

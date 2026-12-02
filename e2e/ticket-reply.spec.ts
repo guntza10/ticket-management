@@ -12,15 +12,15 @@ import {
  * reading a thread that holds both sides of the conversation, and the empty
  * state of a ticket nobody has answered.
  *
- * **Four tests, and each is here for something no other layer can show.**
+ * **Six tests, and each is here for something no other layer can show.**
  * `tickets-api-replies.spec.ts` owns every status code, the field set, the
  * author shapes, the ordering the server guarantees and every refusal;
  * `webhook-inbound-email-threading.spec.ts` owns the guard that turns a `Re:`
  * follow-up into a `customer` reply; `ReplyThread.test.tsx` and
  * `ReplyForm.test.tsx` own the states a real stack will not produce on demand —
- * a failed thread, a post in flight, a refused post. What none of them can say
- * is that the box, the button, the thread and the two endpoints are wired to
- * each other at all.
+ * a failed thread, a post in flight, a refused post, and every branch of the
+ * Polish button. What none of them can say is that the box, the buttons, the
+ * thread and the three endpoints are wired to each other at all.
  *
  * **The reload in the first test is the reason this file exists**, and it is the
  * same argument `ticket-assign.spec.ts` and `ticket-status-category.spec.ts`
@@ -56,6 +56,11 @@ function replyBox(page: Page) {
 /** The button that posts it. */
 function postButton(page: Page) {
   return page.getByRole("button", { name: "Post reply" });
+}
+
+/** The button that asks a model to rewrite it. */
+function polishButton(page: Page) {
+  return page.getByRole("button", { name: "Polish" });
 }
 
 /**
@@ -300,8 +305,92 @@ test.describe("Ticket detail — the conversation", () => {
     await expect(
       page.getByText("Could not load the conversation."),
     ).toBeHidden();
-    // The box is offered on an empty thread too, which is the whole point of
-    // being able to answer a ticket nobody has answered.
+    // A ticket nobody has answered can still be answered, which is the whole
+    // point of this state. It used to be asserted as Post being enabled on an
+    // empty box; both buttons are now disabled until something is typed, so
+    // the sentence is carried by the box taking text and Post coming alive
+    // with it — which says more than the old line did, because it is the
+    // transition rather than one end of it.
+    await expect(postButton(page)).toBeDisabled();
+    await replyBox(page).fill("first word on this ticket");
     await expect(postButton(page)).toBeEnabled();
+  });
+});
+
+/**
+ * Driving the Polish button against the real route. **Neither test can reach a
+ * polished reply:** `server/.env.test` points `OPENAI_BASE_URL` at a dead port,
+ * so every call answers 502. What a browser adds is the status code — the
+ * component test fakes `@/lib/api`, so it can say the hook was called and not
+ * that anything answered it.
+ */
+test.describe("Ticket detail — polishing a draft", () => {
+  test("reaches the real route, which answers 502, and keeps the draft", async ({
+    page,
+    request,
+  }) => {
+    await signIn(page, AGENT);
+    await openFreshTicket(page, request, "polish-browser-fails");
+
+    await replyBox(page).fill("tech will come tmrw");
+
+    // **Read the response, not just the message.** That sentence comes from a
+    // `catch` that takes every rejection, so a 404 from a route that was never
+    // mounted, or a URL misspelled in `usePolishReply`, produces exactly the
+    // same words. The 502 is the only thing that says the request crossed the
+    // guard, both parses and the ticket lookup.
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes("/polish-reply")),
+      polishButton(page).click(),
+    ]);
+
+    expect(response.status()).toBe(502);
+
+    await expect(
+      page.getByText("Could not polish your reply. Please try again."),
+    ).toBeVisible();
+
+    // The draft was never sent anywhere, so this is the only copy of it.
+    await expect(replyBox(page)).toHaveValue("tech will come tmrw");
+    await expect(polishButton(page)).toBeEnabled();
+  });
+
+  test("leaves the reply postable after a polish has failed", async ({
+    page,
+    request,
+  }) => {
+    await signIn(page, AGENT);
+    const ticket = await openFreshTicket(
+      page,
+      request,
+      "polish-browser-then-post",
+    );
+
+    await replyBox(page).fill("tech will come tmrw");
+    await polishButton(page).click();
+    await expect(
+      page.getByText("Could not polish your reply. Please try again."),
+    ).toBeVisible();
+
+    await postButton(page).click();
+
+    // The thread first, because this file's own rule is that the line after a
+    // click is a retrying `expect` — navigating straight to the reload would
+    // race the POST, and a cancelled request fails later in a way that cannot
+    // be told apart from a row that was never stored.
+    await expect(replyLines(page)).toHaveCount(1);
+
+    // **Before the reload, where this can still go red.** `handleSubmit` drops
+    // `errors.root` on every submit, so posting clears the polish failure; a
+    // fresh document would have no such message whatever the code did.
+    await expect(
+      page.getByText("Could not polish your reply. Please try again."),
+    ).toBeHidden();
+
+    // Now the reload: it throws away every piece of React state and every
+    // cache entry, so a line still here was read back off Postgres.
+    await page.goto(`/tickets/${ticket.id}`);
+    await expect(replyLines(page)).toHaveCount(1);
+    await expect(replyLines(page).first()).toContainText("tech will come tmrw");
   });
 });

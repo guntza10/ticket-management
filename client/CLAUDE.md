@@ -110,6 +110,30 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   client write a URL its own parse then refuses. Here the shared `createReplySchema`
   refuses the text through `zodResolver` with a sentence under the box, while `maxLength`
   would silently truncate a paste with nothing on screen saying why.
+  - **Both of its buttons are disabled while the box is empty, and that is a reversal.**
+    It used to let an empty submit through so the schema could answer with
+    *"Write something before posting."* under the box, on the reasoning that a sentence
+    explains more than a button that does nothing. **The Polish button overturned it**
+    (2026-12-02): polishing an empty box cannot work either, and a footer where one
+    button is dead while its neighbour is live teaches that the live one is ready. So
+    the box being empty governs the whole footer, and that message is no longer
+    reachable from this form — it stays in `createReplySchema` because the server parses
+    with the same schema, and a request from anything other than this form still has to
+    be refused.
+  - **The gate is `hasDraft`, not `!isDirty`.** `EditUserForm` uses the second because it
+    is prefilled and asks *"is this different from the row?"*; this one starts blank and
+    asks *"is there anything here at all?"*. A reply typed, cleared and retyped is not an
+    unchanged row.
+  - **`hasDraft` closes one of the schema's three refusals, not all three.** It trims
+    exactly what `.trim()` does, so `.min(1)` cannot fire — the cap and the NUL-byte
+    refine still can, from a paste. Which is why `onPolish` runs `trigger("body")`
+    before its request: a 400 from the server reports *"try again"*, where the sentence
+    that says what to do is already in the schema. **The first version of this form's
+    docblock claimed the gate covered all three**, which is the false-comment class in
+    `Practice/CLAUDE.md`.
+  - **`ticketId` must be the same value `ReplyThread` is given** — the string the page
+    read out of `useParams`. Spell the two differently and the form posts to one thread
+    while the list below it reads another.
 - **One field = `Field` + `FieldLabel` + the control + `FieldError`, inside a
   `FieldGroup`.** Written out per field, exactly the way shadcn's own Field docs write
   it, and **deliberately not wrapped in a shared field component.** A wrapper was built
@@ -513,7 +537,13 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   list. Tickets has no dialogs at all — **and since 2026-11-24 that is no longer because
   nothing writes a ticket**: four components write one now, since `ReplyForm` joined them
   on 2026-11-27 as **the feature's first form and the app's first form outside a
-  dialog**. A reply is one field with no cancel, and it is not modal work: it belongs on
+  dialog**. **It grew a second button on 2026-12-02** — Polish, which sends
+  the draft to `POST /api/tickets/:id/polish-reply` and writes the model's rewrite back
+  into the box with `setValue(…, { shouldDirty: true, shouldValidate: true })`. It is
+  the app's first control whose cost is money rather than CPU, and the first place a
+  value arrives in a form **unvalidated by whoever will send it**, which is what
+  `shouldValidate` is there for. `usePolishReply` invalidates nothing, because the
+  route writes nothing. A reply is one field with no cancel, and it is not modal work: it belongs on
   the page beside the thread it adds to, because what somebody is writing is a response
   to what is above it. The undo sentence below gets *sharper* rather than weaker for it —
   a dropdown is cheap to set back and **a posted reply is not**, because there is no

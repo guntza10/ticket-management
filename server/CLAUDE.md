@@ -1065,13 +1065,75 @@ app's first endpoint that needs to know who is calling.**
   `Restrict` — which would have broken `db:reseed:tickets` the first time a dev reply
   existed.
 
+## Tickets (polishing a reply)
+
+`POST /api/tickets/:id/polish-reply` (2026-12-02) — **the app's first route that spends
+money**, and the only one whose cost is not CPU. It takes `{ draft }`, answers
+`{ polished }`, and behind the same `requireAuth` as the rest of the resource: working
+tickets is what an agent is for.
+
+- **`src/tickets/polish-reply.ts` holds the model call, in `src/tickets/` and not an
+  `src/ai/`.** It was written in `src/ai/` first and moved, because the greeting needs
+  `ticket.senderName`: a folder split by *implementation technique* rather than by the
+  table it reads is a layer, which **Folder structure** in the root `CLAUDE.md` refuses.
+  The thing that decides where a file goes is the resource, and this one is a ticket's.
+- **It writes nothing**, which makes it the one POST under this mount that is not a
+  write. The verb is still right: each call costs money and answers something different,
+  which is what a GET promises it does not. `tickets-api-polish-reply.spec.ts` asserts
+  the absence — no reply joins the thread and the ticket's `updatedAt` does not move.
+- **Both names come from rows, never from the body.** `senderName` off the ticket,
+  `agentName` off `res.locals.session` — the rule `POST .../replies` already follows for
+  `authorId`. The schema has neither key, so zod strips a caller who sends one.
+- **The ticket is read before the model is called, so a bad id costs nothing**, and the
+  two parses run before that. The order is a contract on a paid route and is asserted:
+  a bad body on a missing ticket answers `invalid_body`, not `ticket_not_found`.
+- **The draft's cap is `REPLY_BODY_MAX_LENGTH`, imported from `core/`** rather than
+  restated — a draft is a reply that has not been posted, so polishing text nobody could
+  submit is work with no destination. It sits on the **raw** value, which is the one the
+  bill is proportional to.
+- **Invisible characters are stripped before the non-empty check, and that order is the
+  whole point.** `.trim()` removes neither U+0000 nor U+200B, because neither is JS
+  whitespace, so a draft holding only those used to reach the model and cost a request
+  (measured: `502`, three cases, before the fix). `\n\r\t` are kept — they are the
+  draft's own paragraph breaks.
+- **`maxOutputTokens` is set and a `finishReason` of `length` is a failure, not a
+  result.** A truncated rewrite written into the box would destroy the draft somebody
+  typed, which is worse than the button not working. The cap is deliberately generous:
+  a rewrite runs about as long as its input and the input is already bounded, so
+  reaching it means the run went wrong.
+- **`polishReply` throws rather than answering `null`.** Every path that leaves no
+  usable rewrite throws, so a caller cannot write `?? ""` into a textarea — the same
+  "make the mistake unspellable" move as `TicketDetail` not carrying `bodyHtml`.
+- **`reasoningEffort` is typed by a hand-written union**, because the SDK types that
+  field as a plain `string` and keeps its own per-model list unexported. A typo in the
+  value and a typo in the key are both `tsc` errors — verified in both directions, and
+  each message names the correct spelling.
+- **Nothing in the module is injectable, and no test mocks the model.** The SDK ships
+  `MockLanguageModelV4` for exactly this shape, but using it needs a test running inside
+  this process and nothing in `server/` does yet — the runner candidate in the root
+  `CLAUDE.md`'s **top-heavy** row. So the happy path has no automated coverage at any
+  layer; the E2E run proves the opposite, that it cannot reach OpenAI at all.
+- **`OPENAI_API_KEY` deliberately does not stop the server starting**, unlike
+  `BETTER_AUTH_SECRET` and `WEBHOOK_SECRET`. Those two are read at module load and a
+  missing one breaks every request; a missing key here breaks one button, visibly, the
+  first time somebody clicks it. `server/.env.test` sets a fake key **and**
+  `OPENAI_BASE_URL` to a dead port, because `--env-file` will not overwrite an exported
+  value — the dead URL is the half that holds when a shell already has a real key.
+
 ## Error handling
 
 - **Every error answers `{ error: "<snake_case_code>" }`.** In use: `unauthenticated`
   (401), `invalid_webhook_secret` (401), `forbidden` (403), `admin_not_deletable` (403),
   `invalid_body` (400), `invalid_query` (400), `invalid_params` (400),
   `invalid_assignee` (400), `user_not_found` (404), `ticket_not_found` (404),
-  `email_taken` (409), `internal_error` (500).
+  `email_taken` (409), `internal_error` (500), `polish_failed` (502).
+  **`polish_failed` arrived 2026-12-02 with `POST /api/tickets/:id/polish-reply` and is
+  the app's only 5xx that is not `internal_error`.** It is a 502 because the thing that
+  failed is upstream of us — the route's own work succeeded and a model did not answer —
+  so the client can say the editor is unavailable rather than that the app is broken.
+  It is answered for two different causes on purpose: a provider that threw, and a
+  provider that answered nothing usable. From the person at the box those are one
+  outcome, because there is no rewrite either way.
   **`invalid_assignee` arrived 2026-11-24 with `PATCH /api/tickets/:id` and is the first
   400 that is not a failed `safeParse`.** The body parsed perfectly; what it named does
   not exist. It is a 400 rather than a 404 because the missing thing was in the *body* —
@@ -1131,6 +1193,11 @@ drift), and `RATE_LIMIT_ENABLED`. Don't hardcode ports or origins in `index.ts`/
 `NODE_ENV=production` (default: 100 requests / 60s, stricter on sign-in). Keep it on in
 production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
 
+**`OPENAI_API_KEY` and `OPENAI_BASE_URL` are read by the provider, not by
+`config.ts`.** `@ai-sdk/openai` reads both from `process.env` itself, which is why
+neither appears in that file and why the base URL is the whole of the E2E run's
+guarantee that no test reaches OpenAI. See **Tickets (polishing a reply)**.
+
 ## Gotchas
 
 - **oxlint's `no-async-endpoint-handlers` is off** (`.oxlintrc.json`). It was written for
@@ -1154,15 +1221,19 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
   (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
   its request schema and the duplicate guard), `tickets.routes.ts`
-  (`GET /api/tickets`, `GET /api/tickets/:id`, `PATCH /api/tickets/:id` and both reply
-  routes — `GET` and `POST /api/tickets/:id/replies` — with the sort map, the search
-  filter, the two request schemas it defines (the path param and the PATCH body; the
-  list's query schema and the reply body's are `core/`'s) and `assigneeWrite`),
+  (`GET /api/tickets`, `GET /api/tickets/:id`, `PATCH /api/tickets/:id`, both reply
+  routes — `GET` and `POST /api/tickets/:id/replies` — and
+  `POST /api/tickets/:id/polish-reply`, with the sort map, the search
+  filter, the three request schemas it defines (the path param, the PATCH body and the
+  polish body; the list's query schema and the reply body's are `core/`'s) and
+  `assigneeWrite`),
   `ticket-fields.ts` (all four answer-shape
   allow-lists, together so the one column that may not travel is legible beside
-  the answers that leave it out) and `sanitize-body-html.ts` (what derives
+  the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader) — see **Module layout** for why the routers are
+  that column's only reader) and `polish-reply.ts` (the one call to a model anywhere in
+  the app — here rather than in an `src/ai/` because the resource decides the folder;
+  see **Tickets (polishing a reply)**) — see **Module layout** for why the routers are
   separate files
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret

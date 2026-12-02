@@ -8,46 +8,25 @@ import {
   type CreateReplyInput,
 } from "../../../../../core/schemas/replies.ts";
 import { useCreateReply } from "../api/create-reply";
+import { usePolishReply } from "../api/polish-reply";
 
 /**
  * The box an agent answers a ticket in.
- *
- * **The tickets feature's first form, and the app's first form that is not in a
- * dialog.** A dialog is what the users feature needs because creating an account
- * is several fields and a cancel; a reply is one field with no cancel, and it
- * belongs on the page beside the thread it adds to, because what somebody is
- * writing is a response to what is above it.
- *
- * **It is also the app's first `Textarea`** — the same
- * `Field` / `FieldLabel` / control / `FieldError` shape every other field here
- * uses, with the `id`/`htmlFor` pair written by hand because `Field` carries no
- * `useId` and that absence is shadcn's design rather than a gap.
- *
- * **No `maxLength` on the control, which is the one place this diverges from the
- * search input in `TicketsFilters`.** That one has it because a URL is written
- * before anything validates it, so capping only on the server would let the
- * client write a URL its own parse then refuses. Here `createReplySchema`
- * refuses the text through `zodResolver` with a sentence under the box, while
- * `maxLength` would silently truncate a paste with nothing on screen saying
- * why.
- *
- * **No `!isDirty` gate on the button either**, unlike `EditUserForm`. That one
- * has it because saving an unchanged row is a pointless write; here an empty
- * submit has something to say to the person, and the validation message is
- * better feedback than a button that does nothing when pressed.
- *
- * `ticketId` is the string the page read out of `useParams`, and it must be the
- * same value `ReplyThread` is given — see the note there for what breaks if the
- * two are spelled differently.
  */
 export default function ReplyForm({ ticketId }: { ticketId: string }) {
   const { mutateAsync } = useCreateReply(ticketId);
+  const { mutateAsync: polish, isPending: isPolishing } =
+    usePolishReply(ticketId);
 
   const {
     register,
     handleSubmit,
     reset,
     setError,
+    clearErrors,
+    setValue,
+    trigger,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<CreateReplyInput>({
     // Mandatory per `client/CLAUDE.md`, and here it does a second job:
@@ -57,26 +36,56 @@ export default function ReplyForm({ ticketId }: { ticketId: string }) {
     resolver: zodResolver(createReplySchema),
   });
 
+  // Subscribed rather than read on click, because both buttons' `disabled`
+  // depends on it: `getValues` does not re-render, so they would stay dead
+  // until something else redrew the form.
+  const draft = watch("body");
+  const hasDraft = draft.trim().length > 0;
+
+  // Each request disables the other's button: polishing mid-post would write
+  // over a box that is about to clear, and posting mid-polish would send the
+  // words the rewrite is about to replace.
+  const isBusy = isSubmitting || isPolishing;
+
   async function onSubmit(values: CreateReplyInput) {
     try {
       await mutateAsync(values);
       // After the await, so the box clears onto a thread that already holds the
-      // new reply: `useCreateReply` returns its invalidation, so `mutateAsync`
-      // settles only once the refetch has landed. Inside the `try`, so a
-      // refused post leaves the text where the person can try again — which is
-      // the thing they care about after a failure.
+      // new reply. Inside the `try`, so a refused post leaves the text where
+      // the person can try again.
       reset();
     } catch {
-      // **`setError("root")`, never a second dialog.** There is no field to
-      // blame — the text was valid or zod would have caught it — and a modal
-      // over a box somebody has to retype hides the thing they came to fix.
-      // `ErrorDialog` is for failures with no control to sit under.
-      //
-      // **"save", not "send".** Nothing is sent to anybody until Phase 6 wires
-      // a mail provider, and a message claiming a send is the same mistake a
-      // `sentAt` column would have been.
+      // `setError("root")`, never a second dialog: there is no field to blame,
+      // and a modal over a box somebody has to retype hides the thing they came
+      // to fix. "save", not "send" — nothing is sent until a provider is wired.
       setError("root", {
         message: "Could not save your reply. Please try again.",
+      });
+    }
+  }
+
+  async function onPolish() {
+    // The schema runs before the request rather than after the refusal. Without
+    // it a draft over the cap answers 400 and reports "try again", where the
+    // sentence that says what to do already exists in `createReplySchema`.
+    if (!(await trigger("body"))) return;
+
+    // The previous failure goes before the new attempt. Leaving it on screen
+    // under a button that is now working reads as the retry having failed too.
+    clearErrors("root");
+
+    try {
+      const polished = await polish(draft);
+      // `shouldDirty` because the text is no longer what the person typed, and
+      // `shouldValidate` because the model is what wrote it — the one value in
+      // this form that arrived unvalidated.
+      setValue("body", polished, { shouldDirty: true, shouldValidate: true });
+    } catch {
+      // A separate sentence from the post's, because the two failures leave the
+      // person in different places: a refused post still has their words, a
+      // refused polish never had them.
+      setError("root", {
+        message: "Could not polish your reply. Please try again.",
       });
     }
   }
@@ -86,9 +95,8 @@ export default function ReplyForm({ ticketId }: { ticketId: string }) {
       <FieldGroup>
         <Field data-invalid={!!errors.body}>
           {/* A visible label, not `sr-only`: there is room here, unlike the
-              three dropdowns in the toolbar on /tickets. A hardcoded id rather
-              than `useId`, matching `CreateUserForm` — there is exactly one of
-              these per page. */}
+              toolbar on /tickets. A hardcoded id rather than `useId`, matching
+              `CreateUserForm` — there is one of these per page. */}
           <FieldLabel htmlFor="reply-body">Your reply</FieldLabel>
           <Textarea
             id="reply-body"
@@ -97,20 +105,29 @@ export default function ReplyForm({ ticketId }: { ticketId: string }) {
             {...register("body")}
           />
           {/* No condition around it — `FieldError` renders nothing when handed
-              nothing — and `errors={[…]}` rather than children, the one
-              spelling used everywhere. */}
+              nothing — and `errors={[…]}` rather than children. */}
           <FieldError errors={[errors.body]} />
         </Field>
 
         {/* Form-level, so it sits outside every `Field`. */}
         <FieldError errors={[errors.root]} />
 
-        {/* No `DialogFooter`: this form is not in one. The button keeps its
+        {/* No `DialogFooter`: this form is not in one. Each button keeps its
             place with `disabled` and a present-tense label, never swapped for a
-            skeleton. "Post", not "Send" — see the failure message above; it
-            becomes "Send reply" the day Phase 6 wires the provider. */}
-        <div className="flex justify-end">
-          <Button type="submit" disabled={isSubmitting}>
+            skeleton. */}
+        <div className="flex justify-end gap-2">
+          {/* `type="button"` is load-bearing: a button inside a form submits it
+              by default, so without this, Polish would post the draft it was
+              asked to rewrite. */}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onPolish}
+            disabled={!hasDraft || isBusy}
+          >
+            {isPolishing ? "Polishing…" : "Polish"}
+          </Button>
+          <Button type="submit" disabled={!hasDraft || isBusy}>
             {isSubmitting ? "Posting…" : "Post reply"}
           </Button>
         </div>

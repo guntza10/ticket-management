@@ -12,7 +12,10 @@ import {
   ticketListQuerySchema,
   type TicketSortField,
 } from "../../../core/schemas/tickets.ts";
-import { createReplySchema } from "../../../core/schemas/replies.ts";
+import {
+  createReplySchema,
+  REPLY_BODY_MAX_LENGTH,
+} from "../../../core/schemas/replies.ts";
 import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
 import { PAGE_SIZE } from "../../../core/schemas/pagination.ts";
 import {
@@ -20,6 +23,7 @@ import {
   TICKET_DETAIL_FIELDS,
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
+import { polishReply } from "./polish-reply.ts";
 
 // Mounted at /api/tickets by index.ts, so the two paths below are relative to
 // that — "/" is the list and "/:id" is one ticket. A second router file in src/tickets/ rather than a second route inside
@@ -712,6 +716,77 @@ router.post("/:id/replies", async (req, res) => {
     }
 
     throw err;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Polishing a draft reply
+// ---------------------------------------------------------------------------
+
+// The cap is the reply's own, imported rather than restated: a draft is a reply
+// that has not been posted yet.
+const polishReplySchema = z.object({
+  draft: z
+    .string()
+    // On the raw value, which is the one the bill is proportional to. Stripping
+    // below only ever shortens, so a raw value inside the cap stays inside it.
+    .max(REPLY_BODY_MAX_LENGTH)
+    // Control and format characters carry no text — U+0000, U+200B and
+    // friends — and `.trim()` removes none of them, since none is JS
+    // whitespace. `\n\r\t` are kept: the draft's own paragraph breaks.
+    .transform((draft) => draft.replace(/[[\p{Cc}\p{Cf}]--[\n\r\t]]/gv, "").trim())
+    // After the transform, so a box holding nothing that renders is refused
+    // rather than spending a paid request.
+    .refine((draft) => draft.length > 0),
+});
+
+// A rewrite of what an agent has typed, with a greeting and a sign-off added.
+// Writes nothing — see **Tickets (polishing a reply)** in `server/CLAUDE.md`
+// for why it is a POST anyway, and for the rest of this route's reasoning.
+router.post("/:id/polish-reply", async (req, res) => {
+  const parsedParams = ticketIdParamSchema.safeParse(req.params);
+
+  if (!parsedParams.success) {
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const parsedBody = polishReplySchema.safeParse(req.body);
+
+  if (!parsedBody.success) {
+    res.status(400).json({ error: "invalid_body" });
+    return;
+  }
+
+  const ticket = await prisma.ticket.findUnique({
+    where: { id: parsedParams.data.id },
+    // One column, because one is all the greeting needs — and a wider select
+    // would put a column that may not travel one `res.json` away from doing so.
+    select: { senderName: true },
+  });
+
+  // `findUnique` answers `null` rather than throwing, which is why this is a
+  // null check and not the `catch (P2025)` the writes in this file use.
+  if (!ticket) {
+    res.status(404).json({ error: "ticket_not_found" });
+    return;
+  }
+
+  try {
+    const polished = await polishReply({
+      draft: parsedBody.data.draft,
+      senderName: ticket.senderName,
+      agentName: res.locals.session.user.name,
+    });
+
+    // The draft is not echoed back: the caller sent it and still has it.
+    res.json({ polished });
+  } catch (err) {
+    // 502, not the 500 the error handler would produce: what failed is
+    // upstream of this route. Logged here because nothing is rethrown, so the
+    // handler at the bottom of the app never sees it.
+    console.error("[POST /api/tickets/:id/polish-reply]", err);
+    res.status(502).json({ error: "polish_failed" });
   }
 });
 

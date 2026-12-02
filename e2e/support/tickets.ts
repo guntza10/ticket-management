@@ -163,6 +163,26 @@ export async function readAllReplies(
 }
 
 /**
+ * `POST /api/tickets/:id/polish-reply` with whatever body a spec wants to send.
+ *
+ * An open record for the same reason `postReply` takes one: most of these specs
+ * send a draft the schema refuses, or a key it strips.
+ *
+ * **No helper asserts a 200 here, because the E2E run cannot reach a model.**
+ * `server/.env.test` points `OPENAI_BASE_URL` at a dead port, so every call on
+ * this route answers `502 polish_failed` — which is what makes the refusals
+ * above it worth asserting: each one has to be decided before the provider is
+ * ever dialled.
+ */
+export function polishReply(
+  request: APIRequestContext,
+  id: string | number,
+  data: Record<string, unknown>,
+) {
+  return request.post(`${TICKETS_URL}/${id}/polish-reply`, { data });
+}
+
+/**
  * `PATCH /api/tickets/:id` with whatever body a spec wants to send.
  *
  * The body is an open record so a spec can post `{}`, a wrong type, or a key
