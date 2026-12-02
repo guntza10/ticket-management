@@ -1,0 +1,11 @@
+{
+  // oxlint parses its own config as JSONC, so the comments in the three
+  // .oxlintrc.json files are legitimate and the reasoning in them is the point
+  // of having them. Without this association VS Code validates those files
+  // against plain JSON and marks every comment line as an error, while
+  // `npm run lint` passes on the very same file — which teaches a reader to
+  // ignore the Problems panel.
+  "files.associations": {
+    "**/.oxlintrc.json": "jsonc"
+  }
+}
