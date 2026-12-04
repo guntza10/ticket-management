@@ -142,6 +142,43 @@ describe("ReplyThread", () => {
   // answer a ticket, `data.replies` would be `undefined`, and the thread would
   // throw — but only in a browser, because every other test here fakes the
   // answer rather than the URL.
+  /**
+   * The invariant the page cannot state: the button is offered exactly in the
+   * branch where the route would accept the call, and the route refuses a
+   * thread with nothing in it. Asserted for two of the branches that reach
+   * that refusal, unanswered and empty; the failed branch is not covered here.
+   */
+  it("offers no way to summarize a thread it has nothing to show", async () => {
+    answerWith([]);
+    renderThread();
+
+    expect(
+      screen.queryByRole("button", { name: /Summarize conversation/ }),
+    ).not.toBeInTheDocument();
+
+    expect(await screen.findByText("No replies yet.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Summarize conversation/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the summary button once the thread has replies", async () => {
+    answerWith([
+      {
+        id: 1,
+        body: "We found the cause.",
+        createdAt: "2026-11-27T09:00:00.000Z",
+        senderType: "agent",
+        author: { name: "Agent" },
+      },
+    ]);
+    renderThread();
+
+    expect(
+      await screen.findByRole("button", { name: "Summarize conversation" }),
+    ).toBeEnabled();
+  });
+
   it("asks the endpoint for the ticket in its props", async () => {
     answerWith([]);
     renderThread("42");

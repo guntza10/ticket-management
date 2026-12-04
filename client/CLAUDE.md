@@ -543,7 +543,24 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   the app's first control whose cost is money rather than CPU, and the first place a
   value arrives in a form **unvalidated by whoever will send it**, which is what
   `shouldValidate` is there for. `usePolishReply` invalidates nothing, because the
-  route writes nothing. A reply is one field with no cancel, and it is not modal work: it belongs on
+  route writes nothing.
+  **`TicketSummaryPanel.tsx` joined it on 2026-12-04** — a button and the panel its
+  answer lands in, rendered twice on `/tickets/:id`: once under the customer's message
+  inside `TicketDetailCard`, once under the thread inside `ReplyThread`. It is a genuine
+  abstraction by the test in the root [`../CLAUDE.md`](../CLAUDE.md), and the fingerprint
+  is one prop: `target` exists only because the two callers wanted different behaviour —
+  it picks the action label, the heading, the failure sentence *and* the request body.
+  **Its own file rather than a local component**, unlike `FilterSelect` and
+  `TicketFieldSelect`, because its two callers are in two different files and so there is
+  no file to be local to. `SUMMARY_WORDS` is keyed by the union the way `labels.ts`
+  requires, and stays in the component because it has one reader and no agreement to
+  protect.
+  **Why the conversation one lives inside `ReplyThread` rather than in the page:** it is
+  rendered only in the branch that has replies, which is exactly where the route would
+  accept the call — the page cannot know the reply count without a second `useReplies` or
+  a button that 400s. The honest cost is that a component named for the thread now also
+  offers an action over it; a *second* such control is the trigger to move both into the
+  page and give it the query. A reply is one field with no cancel, and it is not modal work: it belongs on
   the page beside the thread it adds to, because what somebody is writing is a response
   to what is above it. The undo sentence below gets *sharper* rather than weaker for it —
   a dropdown is cheap to set back and **a posted reply is not**, because there is no
@@ -768,9 +785,15 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `userKeys` factory all four name. `features/tickets/api/` holds `get-tickets.ts`
   (`useTickets` + `TicketRow`), `get-ticket.ts` (`useTicket` + `TicketDetail`, since
   2026-11-22), `get-agents.ts` (2026-11-24), `update-ticket.ts` (2026-11-24 as
-  `assign-ticket.ts`, renamed 2026-11-26), and since 2026-11-27 `get-replies.ts`
-  (`useReplies` + `Reply` + `SenderType`) and `create-reply.ts` (`useCreateReply`), plus
-  its own `query-key.ts` exporting `ticketKeys`. **This said "no mutation files yet,
+  `assign-ticket.ts`, renamed 2026-11-26), since 2026-11-27 `get-replies.ts`
+  (`useReplies` + `Reply` + `SenderType`) and `create-reply.ts` (`useCreateReply`),
+  `polish-reply.ts` (2026-12-02) and `summarize-ticket.ts` (2026-12-04), plus
+  its own `query-key.ts` exporting `ticketKeys`.
+  - **`useSummarizeTicket(id, target)` takes the target as a hook argument**, not as the
+    `mutate` argument the way `useUpdateTicket` takes its change — and the deviation is
+    the point: the answer belongs to the target, so two panels on one page each hold
+    their own mutation and one result cannot land in the other's panel. Both it and
+    `usePolishReply` invalidate nothing, because neither route writes. **This said "no mutation files yet,
   because nothing writes a ticket from the UI" until the first one arrived** —
   `useUpdateTicket` takes the id as a hook argument and the change as the `mutate`
   argument, the shape `useUpdateUser` uses, so the body cannot disagree with the URL.

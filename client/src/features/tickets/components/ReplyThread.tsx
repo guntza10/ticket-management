@@ -1,5 +1,6 @@
 import { Skeleton } from "@/components/ui/skeleton";
 import { useReplies, type Reply } from "../api/get-replies";
+import TicketSummaryPanel from "./TicketSummaryPanel";
 import { senderTypeLabel } from "../labels";
 
 /**
@@ -139,12 +140,17 @@ export default function ReplyThread({
   // server guarantees the order (`createdAt asc, id asc`), so the markup says
   // so. The client sorts nothing, here as everywhere else in this feature.
   return (
-    <ol className="space-y-4">
-      {replies.map((reply) => (
-        <li key={reply.id}>
-          <ReplyItem reply={reply} customerName={senderName} />
-        </li>
-      ))}
-    </ol>
+    <div className="space-y-4">
+      <ol className="space-y-4">
+        {replies.map((reply) => (
+          <li key={reply.id}>
+            <ReplyItem reply={reply} customerName={senderName} />
+          </li>
+        ))}
+      </ol>
+      {/* In this branch only, so the button is offered exactly when there are
+          replies for it to read. The route refuses a thread with none. */}
+      <TicketSummaryPanel ticketId={ticketId} target="conversation" />
+    </div>
   );
 }

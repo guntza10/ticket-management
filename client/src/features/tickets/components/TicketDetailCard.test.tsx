@@ -50,6 +50,17 @@ function placeholders(container: HTMLElement) {
   return container.querySelectorAll('[data-slot="skeleton"]');
 }
 
+/** The block holding the customer's message and whatever acts on it. */
+function messageBlock(container: HTMLElement) {
+  const block = container.querySelector<HTMLElement>(".border-t");
+
+  if (!block) {
+    throw new Error("the card rendered no message block");
+  }
+
+  return block;
+}
+
 describe("TicketDetailCard", () => {
   beforeEach(() => {
     vi.mocked(api.get).mockResolvedValue({
@@ -128,5 +139,29 @@ describe("TicketDetailCard", () => {
     for (const row of controlRows) {
       expect(placeholders(row as HTMLElement)).toHaveLength(2);
     }
+  });
+
+  /**
+   * The same agreement one block lower, and the mistake it catches is a button
+   * added under the message with no placeholder behind it — which shifts the
+   * page at the moment the data arrives, the one thing the skeleton exists to
+   * prevent.
+   *
+   * The two is the label and the message itself; everything past them is one
+   * placeholder per button, counted against the **rendered** buttons rather
+   * than against a literal.
+   */
+  it("gives the skeleton a placeholder for every button under the message", async () => {
+    const loaded = renderCard();
+    await screen.findByText("Message");
+    const buttons = messageBlock(loaded.container).querySelectorAll("button");
+    loaded.unmount();
+
+    const { container } = renderCard({ isPending: true });
+
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(placeholders(messageBlock(container))).toHaveLength(
+      2 + buttons.length,
+    );
   });
 });

@@ -1,21 +1,10 @@
 import { openai, type OpenAIResponsesProviderOptions } from "@ai-sdk/openai";
 import { generateText } from "ai";
-
-const POLISH_MODEL = "gpt-5-nano";
-
-// The four values gpt-5-nano accepts. The SDK types this field as a plain
-// `string` and keeps its own per-model list unexported, so the union is
-// hand-written here.
-type ReasoningEffort = "minimal" | "low" | "medium" | "high";
+import { MAX_RETRIES, OPENAI_MODEL, type ReasoningEffort } from "./model.ts";
 
 // Reasoning tokens are billed as output and this task has nothing to reason
 // about — the answer is a rewrite of the input, not a conclusion drawn from it.
 const REASONING_EFFORT: ReasoningEffort = "minimal";
-
-// One retry instead of the SDK's two. An account with no credits is refused
-// with 429 — the code that ordinarily means "too fast, try again" — so the
-// default retried a hopeless request twice and answered after 10,976ms.
-const MAX_RETRIES = 1;
 
 // Generous rather than tight: the draft is capped at 64 KiB and a rewrite runs
 // about as long as its input, so reaching this means the run went wrong — which
@@ -61,7 +50,7 @@ export async function polishReply({
   agentName,
 }: PolishRequest): Promise<string> {
   const { text, finishReason } = await generateText({
-    model: openai(POLISH_MODEL),
+    model: openai(OPENAI_MODEL),
     system: SYSTEM_PROMPT,
     // Labelled lines rather than a sentence with the values interpolated into
     // it, so the boundary between instruction and data stays visible, with the

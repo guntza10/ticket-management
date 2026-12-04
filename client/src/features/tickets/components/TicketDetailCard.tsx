@@ -6,6 +6,7 @@ import CategoryBadge from "./CategoryBadge";
 import StatusBadge from "./StatusBadge";
 import { CategorySelect, StatusSelect } from "./StatusAndCategorySelects";
 import TicketBody from "./TicketBody";
+import TicketSummaryPanel from "./TicketSummaryPanel";
 
 /**
  * The two class strings the loading card and the loaded card **must** agree on.
@@ -100,6 +101,8 @@ export default function TicketDetailCard({
           <div className={MESSAGE_BLOCK}>
             <Skeleton className="h-4 w-20" />
             <Skeleton className="h-24 w-full" />
+            {/* The summarize button, at `size="sm"`'s height. */}
+            <Skeleton className="h-7 w-44" />
           </div>
         </CardContent>
       </Card>
@@ -228,6 +231,9 @@ export default function TicketDetailCard({
         <div className={MESSAGE_BLOCK}>
           <p className="text-muted-foreground text-sm">Message</p>
           <TicketBody ticket={ticket} />
+          {/* This card holds no URL id, and the request below is keyed by
+              nothing, so either spelling of the id reaches the same row. */}
+          <TicketSummaryPanel ticketId={String(ticket.id)} target="message" />
         </div>
       </CardContent>
     </Card>

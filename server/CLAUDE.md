@@ -24,6 +24,11 @@ Express 5 + TypeScript API on Node 24. Shared, monorepo-level rules live in
   variable by hand (`TICKET_SEED_COUNT=40 npm run db:reseed:tickets …`); the script
   exists because that variable is set nowhere in the repo and was therefore
   impossible to find without reading `prisma/seed-tickets.ts`.
+- `npm run db:seed:conversations --workspace server` — two dev tickets to look at by
+  hand: one carrying a twenty-turn thread, one carrying none. **It appends**, unlike
+  `db:reseed:tickets`: the only rows it removes are the two it writes, matched by their
+  subjects, so re-running gives the same two instead of a growing pile. Dev only — it
+  refuses any database named `*_test`.
 - Test-DB variants: `start:test`, `db:migrate:test`, `db:seed:test`, `db:truncate:test`,
   `db:reset:test`
 
@@ -984,7 +989,12 @@ app's first endpoint that needs to know who is calling.**
   so a separate router would either duplicate that prefix or be imported by this one; and
   splitting on volume would make "not two hundred lines" false for the next reader.
   Measured rather than assumed: `max-lines` is a **warning** at 300 with `skipComments`,
-  and the file counts well under it even now.
+  and the file **is over it since the summary route landed** — 310 lines, while the
+  split trigger below has not fired. Stated rather than argued away: the root
+  `CLAUDE.md` retired `max-lines-per-function` and **kept this rule**, so the warning
+  stands as a warning in every `oxlint` run on this workspace, and the thing it costs is
+  that somebody learns to skim lint output. The day a route here needs its own guard,
+  the split answers both at once.
   **The trigger that would split them later:** a reply route needing a guard the three
   ticket routes do not. Per-row ownership is the likely one — "may this agent reply to
   *this* ticket?" is a different question from "is there a session?" — and it is tracked
@@ -1120,13 +1130,76 @@ tickets is what an agent is for.
   `OPENAI_BASE_URL` to a dead port, because `--env-file` will not overwrite an exported
   value — the dead URL is the half that holds when a shell already has a real key.
 
+## Tickets (summarizing)
+
+`POST /api/tickets/:id/summary` (2026-12-04) — the second route that spends money, and
+the first that sends a **customer's** words to a third party. It takes
+`{ target: "message" | "conversation" }`, answers
+`{ summary, messageTruncated, omittedReplies }`, and writes nothing.
+
+- **The text comes off the rows; the body carries only which part is wanted.** Taking
+  the text from the caller would make this a paid endpoint for summarizing anything at
+  all, and both parts are already stored. The consequence is that this route has no
+  equivalent of polish's draft cap — see the budget below.
+- **It reverses a bound the polish unit set deliberately.** That one's Status entry lists
+  "the ticket's body in the prompt" as absent *"to bound prompt injection"*. This feature
+  cannot exist without it, so the bound is gone and what replaces it is weaker: a random
+  per-request fence, `oneLine` over every name, and a system prompt that says the fenced
+  span is data. **None of that closes label injection inside a body** — a reply body
+  carrying `\n\nAgent (Someone):\n…` forges a turn without escaping the fence and
+  without being an instruction. Known gaps carries it with the class named.
+- **Two budgets, not one cap, and the second is the whole lesson.** `INPUT_MAX_LENGTH`
+  (32 KiB) bounds one call; `MESSAGE_BUDGET` (8 KiB) is the opening message's share of
+  it. The first version sliced the assembled prompt and kept the **head**, so a ticket
+  whose body passed ~31 KiB produced a "conversation summary" built from **zero** replies
+  while still answering `truncated: true` — measured by reproducing the assembly: body
+  30,000 → 20 of 20 turns reach the model, body 32,741 → 0 of 20. Both reviewers found
+  it. The conversation now fills the rest of the budget with the **newest** turns, because
+  a thread is summarized *because* it is long and the end is the half that says what is
+  still open.
+- **The answer says which half was dropped**, not merely that something was: a cut
+  message and a dropped reply leave the reader in different places, so there are two
+  fields rather than a boolean.
+- **A `400 nothing_to_summarize` before any paid call.** An empty thread refuses, and so
+  does text that renders as nothing — `visibleText` strips `\p{Cc}`/`\p{Cf}` except
+  `\n\r\t` and trims, which is the lesson polish already recorded, applied to a value
+  that comes off a row instead of a body. Reachable: the webhook's `body` is `.min(1)`
+  with no `.trim()`, so one space is a legal message.
+- **`oneLine` collapses more than `\s`.** JS `\s` leaves the C1 controls through, U+0085
+  among them, so the first version's comment promised a protection it did not have
+  (measured: `\s` collapses LF, CR, TAB, VT, FF, NBSP, U+2028, U+2029, BOM and U+3000,
+  and leaves U+0085, U+0086, U+200B, U+200D and U+202E). It is a character-class union
+  now, and the comment matches what runs.
+- **`src/tickets/model.ts` holds the three facts that are the provider's rather than a
+  feature's** — the model id, `MAX_RETRIES`, and the hand-written `ReasoningEffort`
+  union, which was byte-identical in both AI modules under a byte-identical comment. The
+  prompt, the output cap, the input caps and the effort *value* stay with each feature,
+  because those differ and are differently justified. **No generate-and-refuse wrapper**:
+  two callers is a guessed API, and Phase 5's remaining AI features are the trigger.
+- **`abortSignal: AbortSignal.timeout(…)` is set here and not on the polish route.** A
+  provider that never answers otherwise holds a request open through the retry with
+  nothing to cut it. The asymmetry is recorded rather than fixed by sweep.
+- **One `try`/`catch` in the handler, like every other route in the file.** A helper
+  taking `res` was written first and removed in review: the branching produces the
+  summary and the handler answers, so `res.json` is where a reader greps for it. The
+  `reply.findMany` sits *outside* that `try`, so a database failure stays a 500 rather
+  than being reported as the model's fault.
+
 ## Error handling
 
 - **Every error answers `{ error: "<snake_case_code>" }`.** In use: `unauthenticated`
   (401), `invalid_webhook_secret` (401), `forbidden` (403), `admin_not_deletable` (403),
   `invalid_body` (400), `invalid_query` (400), `invalid_params` (400),
-  `invalid_assignee` (400), `user_not_found` (404), `ticket_not_found` (404),
-  `email_taken` (409), `internal_error` (500), `polish_failed` (502).
+  `invalid_assignee` (400), `nothing_to_summarize` (400), `user_not_found` (404),
+  `ticket_not_found` (404), `email_taken` (409), `internal_error` (500),
+  `polish_failed` (502), `summary_failed` (502).
+  **`nothing_to_summarize` and `summary_failed` arrived 2026-12-04** with
+  `POST /api/tickets/:id/summary`. The first is the third 400 that is not a failed
+  `safeParse` — the body parsed and named a part of the ticket that holds nothing a
+  model could read, which is a refusal taken *before* a paid call rather than a
+  complaint about the request. The second is a 502 for the same reason `polish_failed`
+  is one, and they are separate codes because a client can say which editor is
+  unavailable.
   **`polish_failed` arrived 2026-12-02 with `POST /api/tickets/:id/polish-reply` and is
   the app's only 5xx that is not `internal_error`.** It is a 502 because the thing that
   failed is upstream of us — the route's own work succeeded and a model did not answer —
@@ -1196,7 +1269,9 @@ production; `.env.test` sets `NODE_ENV=test` so E2E runs don't hit 429s.
 **`OPENAI_API_KEY` and `OPENAI_BASE_URL` are read by the provider, not by
 `config.ts`.** `@ai-sdk/openai` reads both from `process.env` itself, which is why
 neither appears in that file and why the base URL is the whole of the E2E run's
-guarantee that no test reaches OpenAI. See **Tickets (polishing a reply)**.
+guarantee that no test reaches OpenAI — **for both paid routes now**, since the
+summary route dials the same provider. See **Tickets (polishing a reply)** and
+**Tickets (summarizing)**.
 
 ## Gotchas
 
@@ -1231,11 +1306,17 @@ guarantee that no test reaches OpenAI. See **Tickets (polishing a reply)**.
   allow-lists, together so the one column that may not travel is legible beside
   the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader) and `polish-reply.ts` (the one call to a model anywhere in
-  the app — here rather than in an `src/ai/` because the resource decides the folder;
-  see **Tickets (polishing a reply)**) — see **Module layout** for why the routers are
-  separate files
+  that column's only reader), `polish-reply.ts` and `summarize-ticket.ts` (the two calls
+  to a model anywhere in the app — here rather than in an `src/ai/` because the resource
+  decides the folder) and `model.ts` (the three facts that belong to the provider rather
+  than to either feature; see **Tickets (summarizing)**) — see **Module layout** for why
+  the routers are separate files
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret
   guard for the one caller that is not a person
-- `src/db.ts` — Prisma client · `prisma/` — schema, migrations, `seed.ts`
+- `src/db.ts` — Prisma client · `prisma/` — schema, migrations, `seed.ts`,
+  `seed-tickets.ts` and `seed-conversations.ts` (both dev-only; the second appends)
+  · **nothing under `prisma/` is type-checked** — `tsconfig.json`'s `include` is
+  `["src", "../core"]`, so the hook and `npm run typecheck` both pass on these files
+  without reading them. A Known-gaps row carries it; until then a change here wants
+  `npx tsc` pointed at the file by hand.

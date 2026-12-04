@@ -17,6 +17,7 @@ import {
   REPLY_BODY_MAX_LENGTH,
 } from "../../../core/schemas/replies.ts";
 import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
+import { summarizeTicketSchema } from "../../../core/schemas/summaries.ts";
 import { PAGE_SIZE } from "../../../core/schemas/pagination.ts";
 import {
   REPLY_FIELDS,
@@ -24,6 +25,11 @@ import {
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
 import { polishReply } from "./polish-reply.ts";
+import {
+  summarizeConversation,
+  summarizeMessage,
+  visibleText,
+} from "./summarize-ticket.ts";
 
 // Mounted at /api/tickets by index.ts, so the two paths below are relative to
 // that — "/" is the list and "/:id" is one ticket. A second router file in src/tickets/ rather than a second route inside
@@ -787,6 +793,94 @@ router.post("/:id/polish-reply", async (req, res) => {
     // handler at the bottom of the app never sees it.
     console.error("[POST /api/tickets/:id/polish-reply]", err);
     res.status(502).json({ error: "polish_failed" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Summarizing a ticket
+// ---------------------------------------------------------------------------
+
+// A summary of one part of a ticket, re-generated on every call.
+//
+// **The text comes off the rows and the body carries only which part is
+// wanted**, so this is not a paid endpoint for summarizing anything at all.
+// The rest of the reasoning is in `server/CLAUDE.md`.
+router.post("/:id/summary", async (req, res) => {
+  const parsedParams = ticketIdParamSchema.safeParse(req.params);
+
+  if (!parsedParams.success) {
+    res.status(400).json({ error: "invalid_params" });
+    return;
+  }
+
+  const parsedBody = summarizeTicketSchema.safeParse(req.body);
+
+  if (!parsedBody.success) {
+    res.status(400).json({ error: "invalid_body" });
+    return;
+  }
+
+  const id = parsedParams.data.id;
+  const target = parsedBody.data.target;
+
+  // Three columns, because three is what the prompt reads. `bodyHtmlSanitized`
+  // is deliberately not one of them: a model reads text, and the markup would
+  // be tokens the account pays for.
+  const ticket = await prisma.ticket.findUnique({
+    where: { id },
+    select: { subject: true, senderName: true, body: true },
+  });
+
+  // `findUnique` answers `null` rather than throwing, which is why this is a
+  // null check and not the `catch (P2025)` the writes in this file use.
+  if (!ticket) {
+    res.status(404).json({ error: "ticket_not_found" });
+    return;
+  }
+
+  // A second read rather than a nested select, because the message target
+  // never needs it — and outside the `try` below, so a database failure stays
+  // a 500 instead of being reported as the model's fault.
+  const replies =
+    target === "conversation"
+      ? await prisma.reply.findMany({
+          where: { ticketId: id },
+          select: {
+            senderType: true,
+            body: true,
+            author: { select: { name: true } },
+          },
+          // Oldest first, and `id asc` beside it because two replies can share
+          // a millisecond and Postgres promises nothing inside an equal key.
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      : [];
+
+  // Text that renders as nothing is a paid request that answers nothing. It is
+  // reachable: a body of one space is a legal message, because the rule on it
+  // is `.min(1)` with no trim.
+  const readable = [ticket.body, ...replies.map((reply) => reply.body)].some(
+    (text) => visibleText(text).length > 0,
+  );
+
+  // An empty thread holds nothing the message target does not already cover.
+  if (!readable || (target === "conversation" && replies.length === 0)) {
+    res.status(400).json({ error: "nothing_to_summarize" });
+    return;
+  }
+
+  try {
+    res.json(
+      target === "message"
+        ? await summarizeMessage(ticket)
+        : await summarizeConversation({ ...ticket, replies }),
+    );
+  } catch (err) {
+    // 502, not the 500 the error handler would produce: the route's own work
+    // succeeded and a model did not answer. Logged here because nothing is
+    // rethrown, so the handler at the bottom of the app never sees it.
+    console.error("[POST /api/tickets/:id/summary]", err);
+    res.status(502).json({ error: "summary_failed" });
   }
 });
 

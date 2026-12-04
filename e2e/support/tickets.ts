@@ -183,6 +183,29 @@ export function polishReply(
 }
 
 /**
+ * `POST /api/tickets/:id/summary` with whatever body a spec wants to send.
+ *
+ * An open record for the same reason `polishReply` takes one: most of these
+ * specs send a target the schema refuses, or no target at all.
+ *
+ * **No helper asserts a 200 here either, and the reason is the same one.**
+ * `server/.env.test` points `OPENAI_BASE_URL` at a dead port, so a request that
+ * passes every check answers `502 summary_failed` — which is what makes the
+ * refusals worth asserting one at a time: each has to be decided before the
+ * provider is dialled, and a 400 or a 404 says where it stopped.
+ *
+ * The text being summarized is never in this body — the route reads it off the
+ * rows — so a spec that wants different content creates a different ticket.
+ */
+export function summarizeTicket(
+  request: APIRequestContext,
+  id: string | number,
+  data: Record<string, unknown>,
+) {
+  return request.post(`${TICKETS_URL}/${id}/summary`, { data });
+}
+
+/**
  * `PATCH /api/tickets/:id` with whatever body a spec wants to send.
  *
  * The body is an open record so a spec can post `{}`, a wrong type, or a key
