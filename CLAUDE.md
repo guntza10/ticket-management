@@ -884,7 +884,24 @@ testing without HTTP shows up.
 
 ## Workflow
 
-- Built **one phase per session** (phases are defined in the implementation plan).
+**The five bullets below arrived from `Practice/CLAUDE.md` on 2026-12-05**, when the user
+emptied that file of workflow entirely so every project under it starts at zero. They are
+about how he works rather than about this loop, which is why they outlived the first move
+by a few hours — and they are merged rather than pasted: *one phase per session* and
+*flag anything done differently* were already here and in step 3.
+
+- **Confirm scope before big work.** He narrows it himself ("just X for now"). Don't
+  over-build.
+- Built **one phase per session** (phases are defined in the implementation plan), and
+  **at a phase boundary bring Status up to date**. A correction is not a boundary task: a
+  doc this commit just made wrong is fixed in this commit.
+- **Commit only when he explicitly says so.** Reviewing comes first, so what he finds is
+  fixed inside the original commit rather than needing a `fix:` follow-up. If the review
+  will not finish in the session, commit and amend later rather than leaving a big
+  uncommitted tree across turns — he runs several sessions at once and edits the tree
+  between them.
+- **Verify a change works end to end** — drive the real flow, hit the endpoint — not just
+  typecheck, and report **proven vs assumed** honestly.
 - Branch: `main`. Commits follow **Conventional Commits**: `type: imperative subject` (≤50 chars, no trailing period), a blank line, then a body wrapped at ~72 cols explaining *why*. Types in use: `feat`, `fix`, `docs`, `chore`, `build`, `refactor`, `test`. End the body with the `Co-Authored-By` trailer.
 - Keep the CLAUDE.md files current. Add a convention when it becomes real (not speculative), and **correct one in the same commit that makes it wrong** — a file still documenting a pattern the code no longer uses is worse than one that never mentioned it, because it actively instructs the next reader. Put workspace-specific rules in the workspace file, shared rules here.
 
