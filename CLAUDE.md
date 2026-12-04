@@ -890,10 +890,41 @@ testing without HTTP shows up.
 
 ### The loop for one unit of work
 
+> ### ⚠️ This repo does not run this loop in full, and the full version lives nowhere else
+>
+> **Both halves of that matter.** Since **2026-12-05** this file is the *only* place any
+> AI-coding workflow is prescribed for anything under `Practice/`: the last piece that
+> had leaked into `Practice/CLAUDE.md` — the shape of the review list, the test-file
+> exclusion and the grouped coverage summary — was moved here on the user's call, because
+> a workflow written in the parent file is inherited by every project in that folder, and
+> that both settles which workflow is best before a second one has been tried and makes
+> two workflows collide inside one project when it is. **A new project under `Practice/`
+> therefore starts with no workflow at all. Ask which one it should run.**
+>
+> **And what runs here is reduced, by agreement, not by drift.** Two reductions are
+> dated and scoped to the course being finished: **no tests are written**, and
+> **`security-reviewer` does not run**. Step 4 is therefore `clean-code-reviewer` (4a)
+> and `mattpocock-skills:code-review` (4c), there is no coverage summary, and the review
+> arrives in **two** pieces rather than three. The five numbered steps below are
+> deliberately left whole anyway — they are the thing being tried out so it can be
+> lifted into the next project, and a reduction edited into them is a reduction that
+> travels. **Read [Practice mode](#practice-mode--what-this-repo-actually-runs) for all
+> seven reductions and what each one gives up.**
+
 **Scoped to this repo on purpose.** This is one AI-coding workflow being tried, not a
 house standard — the next project is meant to try a different one. That is why it lives
 here and not in `Practice/CLAUDE.md`, which every project inherits, and why it does not
 go into `_setup-kit/` until a second project has actually used it.
+
+**The review list's shape came home on 2026-12-05, and its reversal history came with
+it**, because the history is the reason the current wording is trusted. The list leaves
+**test files out** — the user delegates tests and does not read them. That exclusion was
+in force, then reversed on 2026-11-08 *"so I can see what was covered"*, then restored
+on 2026-11-28 once step 4 handed the coverage over as a piece of its own. **That second
+piece no longer exists**: the coverage summary went with the tests on 2026-12-05, so what
+the 2026-11-08 ask wanted is now served by nothing — which is a cost of that reduction
+rather than a hole in this rule, and it is named in **Practice mode** where the rest of
+the costs are.
 
 1. **Shape is settled before any code — but whether that takes plan mode is the user's
    call, never Claude's.** When plan mode is on: plan → the user reviews it → implement.
