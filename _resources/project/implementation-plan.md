@@ -132,7 +132,12 @@ unfinished half named on the line itself
 ## Phase 5 — AI Features 🟡
 
 - [ ] Set up Claude API integration
-- [ ] Implement auto-classification endpoint (categorize incoming tickets)
+- [x] Implement auto-classification endpoint (categorize incoming tickets) — **done
+      2026-12-05, and not as an endpoint**: the inbound-email webhook starts the model
+      call itself after answering `201`, because an endpoint would need a caller and the
+      only caller would be that webhook. What an endpoint would still have bought is a
+      way to ask again after a failure, which nothing provides — a Known-gaps row in the
+      root `CLAUDE.md` carries it
 - [ ] Implement AI summary endpoint (generate ticket summary)
 - [ ] Implement AI suggested reply endpoint
 - [ ] Build knowledge base structure and seed with initial content

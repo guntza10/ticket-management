@@ -1,10 +1,5 @@
-import { openai, type OpenAIResponsesProviderOptions } from "@ai-sdk/openai";
 import { generateText } from "ai";
-import { MAX_RETRIES, OPENAI_MODEL, type ReasoningEffort } from "./model.ts";
-
-// Reasoning tokens are billed as output and this task has nothing to reason
-// about — the answer is a rewrite of the input, not a conclusion drawn from it.
-const REASONING_EFFORT: ReasoningEffort = "minimal";
+import { modelCallOptions } from "./model.ts";
 
 // Generous rather than tight: the draft is capped at 64 KiB and a rewrite runs
 // about as long as its input, so reaching this means the run went wrong — which
@@ -50,7 +45,7 @@ export async function polishReply({
   agentName,
 }: PolishRequest): Promise<string> {
   const { text, finishReason } = await generateText({
-    model: openai(OPENAI_MODEL),
+    ...modelCallOptions(),
     system: SYSTEM_PROMPT,
     // Labelled lines rather than a sentence with the values interpolated into
     // it, so the boundary between instruction and data stays visible, with the
@@ -62,13 +57,7 @@ export async function polishReply({
       "Draft reply:",
       draft,
     ].join("\n"),
-    maxRetries: MAX_RETRIES,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
-    providerOptions: {
-      openai: {
-        reasoningEffort: REASONING_EFFORT,
-      } satisfies OpenAIResponsesProviderOptions,
-    },
   });
 
   if (finishReason === "length") {

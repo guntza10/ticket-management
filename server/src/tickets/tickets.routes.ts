@@ -25,10 +25,10 @@ import {
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
 import { polishReply } from "./polish-reply.ts";
+import { visibleText } from "./prompt-text.ts";
 import {
   summarizeConversation,
   summarizeMessage,
-  visibleText,
 } from "./summarize-ticket.ts";
 
 // Mounted at /api/tickets by index.ts, so the two paths below are relative to
@@ -737,10 +737,7 @@ const polishReplySchema = z.object({
     // On the raw value, which is the one the bill is proportional to. Stripping
     // below only ever shortens, so a raw value inside the cap stays inside it.
     .max(REPLY_BODY_MAX_LENGTH)
-    // Control and format characters carry no text — U+0000, U+200B and
-    // friends — and `.trim()` removes none of them, since none is JS
-    // whitespace. `\n\r\t` are kept: the draft's own paragraph breaks.
-    .transform((draft) => draft.replace(/[[\p{Cc}\p{Cf}]--[\n\r\t]]/gv, "").trim())
+    .transform(visibleText)
     // After the transform, so a box holding nothing that renders is refused
     // rather than spending a paid request.
     .refine((draft) => draft.length > 0),

@@ -407,7 +407,9 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   `assignedToId` gets an open, uncategorised, unassigned ticket instead of a 400 — the
   same decision `POST /api/users` makes about `role`, and
   `webhook-inbound-email.spec.ts` pins it. `status` comes from the column default;
-  a classifier fills `category` in a later phase; assignment is its own endpoint.
+  assignment is its own endpoint; and **`category` is filled by the classifier this
+  route now starts after it has answered** — see **Tickets (classifying)**, which is
+  why a body asking for one is still stripped rather than honoured.
 - **`body` is neither trimmed nor capped.** Trimming would edit the customer's message.
   The reference project caps it at 1000 characters later in its build, which turns any
   real support email into a flat 400 — and once a provider is posting, a 400 means
@@ -1170,20 +1172,124 @@ the first that sends a **customer's** words to a third party. It takes
   (measured: `\s` collapses LF, CR, TAB, VT, FF, NBSP, U+2028, U+2029, BOM and U+3000,
   and leaves U+0085, U+0086, U+200B, U+200D and U+202E). It is a character-class union
   now, and the comment matches what runs.
-- **`src/tickets/model.ts` holds the three facts that are the provider's rather than a
-  feature's** — the model id, `MAX_RETRIES`, and the hand-written `ReasoningEffort`
-  union, which was byte-identical in both AI modules under a byte-identical comment. The
-  prompt, the output cap, the input caps and the effort *value* stay with each feature,
-  because those differ and are differently justified. **No generate-and-refuse wrapper**:
-  two callers is a guessed API, and Phase 5's remaining AI features are the trigger.
-- **`abortSignal: AbortSignal.timeout(…)` is set here and not on the polish route.** A
-  provider that never answers otherwise holds a request open through the retry with
-  nothing to cut it. The asymmetry is recorded rather than fixed by sweep.
+- **`src/tickets/model.ts` holds what every call to a model shares**, and since
+  2026-12-05 that is a function rather than three consts: `modelCallOptions(effort)`
+  returns the `model`, `maxRetries`, `abortSignal` and `providerOptions` of a
+  `generateText` call, and each feature spreads it in front of its own `system`,
+  `prompt` and `maxOutputTokens`. The prompt, the output cap and the input caps stay
+  with the feature, because those genuinely differ — the output caps are 32,000 / 8,000
+  / 2,000, each argued from what its own answer costs.
+  - **The reasoning-effort *value* lives here too, and that corrects what this bullet
+    said on the day it was written.** It read that the effort value "stays with the
+    feature, because those differ and are differently justified" — the user checked and
+    all three were `"minimal"`, under three wordings of one reason: reasoning tokens are
+    billed as output and none of these jobs reasons. So `modelCallOptions()` took a
+    parameter with one possible value in the whole app, which is the **Speculative
+    Generality** smell the review baseline names, and the fix is the same one the
+    `ReasoningEffort` union already had — the value is the provider's, not a feature's.
+    **Trigger for making it a parameter again: a feature that wants a different value**,
+    with Phase 5's suggested reply the likeliest, since drafting a reply is the first job
+    here that is not a reading of its input. Neither reviewer caught this; the user
+    did.
+  - **The trigger written here fired exactly as predicted.** This bullet read *"**No
+    generate-and-refuse wrapper**: two callers is a guessed API, and Phase 5's remaining
+    AI features are the trigger"* — auto-classify is one, so there were three callers of
+    a byte-identical block. Worth recording because this file keeps several
+    counter-examples where a pre-registered trigger named the wrong rule.
+  - **It is still not a generate-and-refuse wrapper, and that half of the refusal
+    stands.** What a feature does with the *answer* is not shared: a call made with
+    `output:` reads a getter that throws, and one made without reads plain text, so the
+    two cannot refuse a bad answer the same way — see **Tickets (classifying)** for the
+    branch that mistake produced. So the options are shared and the refusal is not.
+  - **A function and not a const object, which is correctness rather than taste.**
+    `AbortSignal.timeout` starts counting when it is created, so one shared signal would
+    abort every call made after the process had been up for `TIMEOUT_MS`. Verified by
+    reading two calls' signals: different objects, neither aborted at creation.
+  - **It closed the timeout asymmetry this section used to record.** The bullet said
+    `abortSignal` was set on the summary route *"and not on the polish route"*, with the
+    asymmetry *"recorded rather than fixed by sweep"*. All three calls go through one
+    function now, so polish gained the timeout as a consequence of sharing rather than
+    of a sweep — the Known-gaps row in the root `CLAUDE.md` is half closed and says so.
 - **One `try`/`catch` in the handler, like every other route in the file.** A helper
   taking `res` was written first and removed in review: the branching produces the
   summary and the handler answers, so `res.json` is where a reader greps for it. The
   `reply.findMany` sits *outside* that `try`, so a database failure stays a 500 rather
   than being reported as the model's fault.
+
+## Tickets (classifying)
+
+The inbound-email webhook asks a model which category a new ticket belongs to
+(2026-12-05) — **the app's first call to a model that is not behind an endpoint of its
+own**, and the first that no caller is waiting for. `src/tickets/classify-ticket.ts`
+answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
+
+- **It runs after `res.status(201).json(…)`, with no `await`, and that placement is the
+  whole feature.** A model call in front of the answer makes a mail provider wait
+  seconds for a delivery that has already succeeded — and a provider that times out
+  **redelivers the same email**, which nothing here recognises (there is no `messageId`,
+  its own recorded gap). Measured through the route: the webhook answers in 3–17ms while
+  the model takes 2.1–6.1 seconds, so the gap being moved off the request path is two
+  orders of magnitude and not a tidy-up.
+- **Only a newly created ticket is classified.** The duplicate guard's branch — a
+  follow-up appended to an existing thread — deliberately does not call it: that ticket
+  was classified when it arrived, and a customer's *"any update on this?"* is the worst
+  text in the thread to judge the category by. Verified by counting the log lines across
+  both branches.
+- **The write is an `updateMany` whose `where` carries `category: null`.** The rules live
+  in the `WHERE`, the shape `delete-user.ts` uses, and here it means an agent who
+  classified the ticket by hand during those seconds keeps their answer. `updateMany`
+  rather than `update` because finding no row to write is an **ordinary** outcome on this
+  path — a deleted ticket, or a human who got there first — and `update` would make each
+  one a `P2025` to catch.
+- **Nothing is waiting, so a failure has nowhere to go but a log line.** One
+  `console.error("[classify] ticket", id, err)`, and `category` stays `null` — the state
+  every ticket arrives in and which the list already renders as an em dash. There is no
+  retry, no queue and no column recording that the attempt happened, which is the honest
+  cost of the non-blocking shape rather than an oversight.
+- **`Output.choice` makes the enum the type, so the answer needs no narrowing.** The SDK
+  constrains the model to a member of `TICKET_CATEGORIES` and **throws on anything
+  else** (verified in the installed source: `!choiceOptions.includes(…)` →
+  `NoObjectGeneratedError`), and because that array is `as const` the inferred union is
+  `TicketCategory` rather than `string` — so what comes back is writable to the column
+  with no cast and no runtime check of ours. `[...TICKET_CATEGORIES]` because the SDK
+  asks for a mutable array.
+- **A `finishReason === "length"` check is wrong on an `output:` call, and this unit
+  shipped one before review caught it.** The sibling features read `{ text,
+  finishReason }` and their identical check genuinely fires. This one reads `output`,
+  which is a **getter that throws** `NoOutputGeneratedError` when the budget went on
+  reasoning and no text came back — and a truncated answer that *does* carry text fails
+  the JSON parse inside `generateText` first, as `NoObjectGeneratedError`. Both land
+  before any line in the module could read `finishReason`, so the branch could not run
+  while two comments credited it as the guard. Read off the installed `ai@7.0.185`:
+  `dist/index.js:2378-2387` resolves the output only when
+  `finishReason === "stop" || (finishReason !== "tool-calls" && text.length > 0)`, and
+  `dist/default-stop-condition-2oQvBMQu.js:2671-2673` is the throwing getter. **The
+  general lesson: a pattern copied between two SDK calls is only as safe as the shape
+  they return.**
+- **The model must pick one of the three real categories; there is no "unclear".**
+  `general_question` is the documented fallback, stated in the system prompt for a
+  message that fits neither of the others and for one too short or vague to tell.
+  Measured with gibberish (`qwrtn zxcvb plkm`): `general_question`. The cost is that
+  junk mail and a genuine general question become indistinguishable, and `null` cannot
+  stand in for "unsure" because it already means "not classified". Adding a fourth
+  member is a **product** decision about `requirements.md`'s three categories, not
+  something a classifier may take — Known gaps carries it.
+- **The input keeps the head, which is the opposite of a conversation summary.**
+  `INPUT_MAX_LENGTH` is 8 KiB over subject + body, and the clip keeps the *first* 8 KiB
+  because a category is decided by what the customer is asking for, which a support
+  email states in its opening paragraph. `summarizeConversation` keeps the newest turns
+  for the mirror-image reason, and the two comments point at each other.
+- **A ticket whose text renders as nothing is refused before the provider is dialled**,
+  the lesson `nothing_to_summarize` already recorded, applied here to a row rather than
+  a body. Reachable: the webhook's `body` is `.min(1)` with no `.trim()`, so one space
+  is a legal message, and a subject of only `Re:` normalises to `""`.
+- **No automated coverage at any layer, which is this repo's standing position rather
+  than this unit's.** No test may reach OpenAI, and since 2026-12-05 no tests are
+  written here at all — see **Practice mode** in the root `CLAUDE.md`. What the existing
+  suite does prove is the failure path, free: the E2E run points `OPENAI_BASE_URL` at a
+  dead port, so every webhook spec that creates a ticket also exercises this code and
+  asserts that the answer, the row and the thread are all unaffected by the classifier
+  failing. 39 webhook specs pass with `[classify]` errors in the log.
 
 ## Error handling
 
@@ -1306,10 +1412,15 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   allow-lists, together so the one column that may not travel is legible beside
   the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader), `polish-reply.ts` and `summarize-ticket.ts` (the two calls
-  to a model anywhere in the app — here rather than in an `src/ai/` because the resource
-  decides the folder) and `model.ts` (the three facts that belong to the provider rather
-  than to either feature; see **Tickets (summarizing)**) — see **Module layout** for why
+  that column's only reader), `polish-reply.ts`, `summarize-ticket.ts` and
+  `classify-ticket.ts` (the three calls to a model anywhere in the app — here rather
+  than in an `src/ai/` because the resource decides the folder), `model.ts` (what every
+  one of those three shares, as a function; see **Tickets (summarizing)**) and
+  `prompt-text.ts` (making a value safe to write into a prompt — the invisible
+  characters, a value that must stay on one line, a cut that does not split a character,
+  and the random fence; read by `classify-ticket.ts`, `summarize-ticket.ts` and
+  `polishReplySchema` in `tickets.routes.ts` — **not** by `polish-reply.ts`, which takes
+  only the call options, so "all three AI modules" is the wrong way to describe it) — see **Module layout** for why
   the routers are separate files
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret
