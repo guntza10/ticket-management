@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TanStack Query — ข้อมูลจาก server ไม่ใช่ของเรา</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>TanStack Query — ข้อมูลจาก server ไม่ใช่ของเรา</h1>
+<p class="lede">
+  <code>useState</code> ถูกออกแบบมาสำหรับข้อมูลที่ component เป็นเจ้าของ · ข้อมูลจาก server
+  เราถือแค่สำเนาที่เก่าได้ทุกเมื่อ · ทุกฟีเจอร์ของ TanStack Query ตามมาจากข้อเท็จจริงข้อนี้
+</p>
+<nav class="see">คู่กับ: <a href="axios.html">axios</a> — axios ไปเอาข้อมูลมา ตัวนี้ดูแลข้อมูลที่เอามาแล้ว</nav>
+
+<h2>1. ทำไม <code>useState</code> ไม่พอ</h2>
+
+<pre><code>function PostsPage() {
+  const [posts, setPosts] = useState&lt;Post[] | null&gt;(null);
+  const [error, setError] = useState&lt;string | null&gt;(null);
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+    api.get("/api/posts", { signal: controller.signal })
+      .then((res) =&gt; setPosts(res.data.posts))
+      .catch((err) =&gt; { if (!controller.signal.aborted) setError(err.message); });
+    return () =&gt; controller.abort();
+  }, []);
+  // …
+}</code></pre>
+
+<p>โค้ดนี้ทำงาน แต่ <code>useState</code> รู้แค่สองสถานะ — มีค่า กับ ไม่มีค่า · มันไม่มีคำว่า "เก่า":</p>
+<ul>
+  <li>ผู้ใช้อีกคนเพิ่ม post ใหม่ → หน้านี้ไม่รู้</li>
+  <li>ออกไปหน้าอื่นแล้วกลับมา → component mount ใหม่ state หาย ยิงใหม่ตั้งแต่ต้น ผู้ใช้เห็นหน้าว่างระหว่างรอ</li>
+  <li>สอง component ขอ <code>/api/posts</code> พร้อมกัน → ยิงสองครั้ง</li>
+</ul>
+
+<h2>2. ทุกฟีเจอร์มาจากประโยคเดียว</h2>
+
+<table class="plain">
+  <thead><tr><th>เพราะข้อมูลเป็นสำเนาของ server</th><th>จึงต้องมี</th></tr></thead>
+  <tbody>
+    <tr><td>สำเนาที่ได้มาแล้วยังใช้ได้ ไม่ต้องขอใหม่ทุกครั้ง</td><td><strong>cache</strong></td></tr>
+    <tr><td>สำเนาอาจเก่า ต้องเช็คเป็นระยะ</td><td><strong>refetch เบื้องหลัง</strong></td></tr>
+    <tr><td>เราเพิ่งแก้ต้นฉบับเอง สำเนาเก่าแน่นอน</td><td><strong>invalidate</strong></td></tr>
+    <tr><td>หลาย component ขอข้อมูลชุดเดียวกัน</td><td><strong>แชร์ cache และรวม request</strong></td></tr>
+    <tr><td>ขอไม่สำเร็จ ลองใหม่ได้โดยไม่เสียหาย</td><td><strong>retry</strong></td></tr>
+  </tbody>
+</table>
+
+<h2>3. โค้ดเดียวกัน เขียนด้วย <code>useQuery</code></h2>
+
+<pre><code>const { data, isPending, error } = useQuery({
+  queryKey: ["posts"],
+  queryFn: ({ signal }) =&gt; api.get("/api/posts", { signal }).then((res) =&gt; res.data.posts),
+});
+
+if (isPending) return &lt;Spinner /&gt;;
+if (error) return &lt;p&gt;{error.message}&lt;/p&gt;;
+return &lt;PostList posts={data} /&gt;;</code></pre>
+
+<ul>
+  <li>
+    <strong>มันไม่ยิง request เอง</strong> — <code>queryFn</code> คือ function ที่เราเขียน
+    (ใช้ <code>fetch</code> หรือ axios ก็ได้) TanStack Query จัดการสิ่งที่เกิด<em>รอบๆ</em> การเรียกนั้น
+  </li>
+  <li><code>signal</code> คือ <code>AbortSignal</code> ที่มันสร้างให้ และ abort เองเมื่อไม่มีใครต้องการผลแล้ว</li>
+  <li>
+    <code>isPending</code> / <code>error</code> / <code>data</code> แทน state สองตัวกับการอนุมาน
+    "กำลังโหลด" เอง · ในตัวอย่างนี้สามสถานะไม่เกิดพร้อมกัน render จึงเขียนเรียง <code>if</code> ได้
+  </li>
+</ul>
+
+<p class="cap">
+  ใน dev กับ React StrictMode จะเห็น request แรกเป็นสีแดงใน DevTools — StrictMode mount
+  component สองรอบ request ของรอบแรกถูก abort · ไม่ใช่ error (ไม่มี status code, response headers ว่าง)
+</p>
+
+<h2>4. <code>queryKey</code> คือที่อยู่ของข้อมูลใน cache</h2>
+
+<pre><code>["posts"]                  → รายการ post ทั้งหมด
+["posts", 5]               → post id 5
+["posts", { page: 2 }]     → หน้า 2 — key ต่าง = ช่อง cache ต่าง</code></pre>
+
+<p>
+  <strong>key เดียวกัน = ข้อมูลชุดเดียวกัน</strong> → สอง component ที่ใช้ <code>["posts"]</code>
+  ได้ข้อมูลก้อนเดียวกันจาก request เดียว · ตัวแปรที่ <code>queryFn</code> ใช้ (id, page, filter)
+  ต้องอยู่ใน key ด้วย ไม่งั้นเปลี่ยนหน้าแล้ว key เดิม ได้ข้อมูลหน้าเดิม
+</p>
+
+<h2>5. cache อยู่ที่ไหน</h2>
+
+<pre><code>const queryClient = new QueryClient();        // ← สร้างนอก component
+
+createRoot(root).render(
+  &lt;QueryClientProvider client={queryClient}&gt;
+    &lt;App /&gt;
+  &lt;/QueryClientProvider&gt;,
+);</code></pre>
+
+<table class="plain">
+  <thead><tr><th>ผู้ใช้ทำอะไร</th><th>cache</th></tr></thead>
+  <tbody>
+    <tr><td>คลิกเมนูเปลี่ยนหน้าไปมาในแอป</td><td><strong>ยังอยู่</strong> — กลับมาแล้วข้อมูลขึ้นทันที</td></tr>
+    <tr><td>กด F5 หรือปิดแท็บแล้วเปิดใหม่</td><td><strong>หายหมด</strong> — อยู่ใน memory ของหน้า ไม่ใช่ localStorage</td></tr>
+  </tbody>
+</table>
+<p>
+  cache รอดตอน component ถูกถอด เพราะมันอยู่ใน <code>queryClient</code> ซึ่งสร้างไว้นอก
+  component · ถ้าสร้าง <code>new QueryClient()</code> ใน component ทุก render จะได้ cache เปล่าใหม่
+</p>
+
+<h2>6. <code>staleTime</code> และ trigger</h2>
+
+<div class="box warn">
+  <p>
+    <span class="key"><code>staleTime</code> คือระยะเวลาที่ข้อมูลถือว่ายังสด (fresh)</span> —
+    ไม่ใช่ระยะเวลาที่ให้มันเก่า · พ้นเวลานี้ข้อมูลถูกติดป้าย <code>stale</code>
+  </p>
+</div>
+
+<pre><code>① data มาถึง            → fresh
+② ผ่านไปเท่ากับ staleTime → ติดป้าย stale       ← เงียบๆ ไม่มี request
+③ มี trigger            → ถ้าตอนนั้น stale อยู่ → refetch เบื้องหลัง</code></pre>
+
+<p>trigger ที่เปิดไว้เป็น default มีสามตัว:</p>
+<ol>
+  <li>component ที่ใช้ query นี้ mount ใหม่ (<code>refetchOnMount</code>)</li>
+  <li>ผู้ใช้สลับแท็บไปแล้วกลับมา (<code>refetchOnWindowFocus</code>)</li>
+  <li>เน็ตหลุดแล้วกลับมา (<code>refetchOnReconnect</code>)</li>
+</ol>
+<p>
+  <strong>เปิดหน้าค้างไว้ 10 นาที ไม่มี trigger = ไม่มี request สักครั้ง</strong> แม้ข้อมูลจะ
+  stale ไปแล้ว · และระหว่าง refetch ผู้ใช้ยังเห็นข้อมูลเดิม ไม่ใช่ spinner
+</p>
+
+<pre><code>staleTime: 0            // default — stale ทันทีที่ได้มา ทุก trigger ทำให้ refetch
+staleTime: 2 * 60_000   // เชื่อสำเนา 2 นาที
+staleTime: Infinity     // ไม่ stale เอง จนกว่าจะสั่ง invalidate</code></pre>
+
+<h3>ความเก่าวัดจากนาฬิกา ไม่ได้ถาม server</h3>
+<p>
+  <code>เวลาที่ได้ data + staleTime &lt;= ตอนนี้</code> → stale · ถ้าจะถาม server ว่าสำเนา
+  เก่าหรือยัง ก็ต้องยิง request อยู่ดี ซึ่งขัดกับเหตุผลที่มี cache
+</p>
+
+<h2>7. <code>invalidate</code> — ข้ามนาฬิกา</h2>
+
+<pre><code>const queryClient = useQueryClient();
+
+const createPost = useMutation({
+  mutationFn: (values: NewPost) =&gt; api.post("/api/posts", values),
+  onSuccess: () =&gt; queryClient.invalidateQueries({ queryKey: ["posts"] }),
+});</code></pre>
+
+<p>
+  "ไม่ต้องดูเวลา ฉันรู้ว่าสำเนาเก่าแล้ว เพราะฉันเพิ่งแก้ต้นฉบับเอง" — query ที่ key ขึ้นต้นด้วย
+  <code>["posts"]</code> ถูกติด stale ทันที และตัวที่มี component แสดงอยู่ถูก refetch ทันที ·
+  รายการบนหน้าจึงมี post ใหม่โดยไม่ต้องสั่ง refetch เอง
+</p>
+<p>
+  การจับคู่ key เป็นแบบ <strong>prefix</strong>: <code>invalidateQueries({ queryKey: ["posts"] })</code>
+  โดนทั้ง <code>["posts"]</code>, <code>["posts", 5]</code> และ <code>["posts", { page: 2 }]</code>
+</p>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>ข้อมูลจาก server เป็นสำเนา ไม่ใช่ของเรา — cache, refetch,
+    invalidate, retry ตามมาจากประโยคนี้</strong> ·
+    <strong><code>staleTime</code> คือเวลาที่ข้อมูลยังสด และ stale แล้วยังไม่ refetch จนกว่าจะมี
+    trigger: mount ใหม่, กลับมาที่แท็บ, เน็ตกลับมา</strong> ·
+    <strong>หลัง mutation ให้ invalidate key ที่ข้อมูลนั้นอยู่ เพราะนาฬิกาไม่รู้ว่าเราเพิ่งแก้ต้นฉบับ</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

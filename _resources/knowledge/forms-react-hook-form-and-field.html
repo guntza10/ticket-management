@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forms — react-hook-form กับ shadcn Field</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Forms — react-hook-form กับ shadcn <code>Field</code></h1>
+<p class="lede">
+  ฟอร์มมีสองชั้นที่ไม่รู้จักกัน: react-hook-form ดูแลค่าและ error · <code>Field</code> ของ
+  shadcn ดูแลหน้าตา · เราเป็นคนต่อสายระหว่างสองชั้น · เมื่อไหร่ใช้ <code>register</code>
+  เมื่อไหร่ใช้ <code>Controller</code> และ error มีรูปร่างแบบไหน
+</p>
+<nav class="see">เกี่ยวข้อง: <a href="tanstack-query.html">TanStack Query</a> (<code>useMutation</code>) · <a href="axios.html">axios</a> (แยก 409 จาก error อื่น) · <a href="when-to-extract-a-component.html">เมื่อไหร่ควรแยก component</a></nav>
+
+<h2>1. ค่าของ input อยู่ที่ไหน</h2>
+
+<pre><code>&lt;input defaultValue="a" /&gt;                                    // uncontrolled — ค่าอยู่ใน DOM
+&lt;input value={v} onChange={(e) =&gt; setV(e.target.value)} /&gt;    // controlled — ค่าอยู่ใน React state</code></pre>
+
+<p>
+  ตอน submit ฟอร์มต้องรู้ค่าของทุกช่อง · React เก็บค่าได้สองที่ และ react-hook-form
+  มีสองท่าตามนั้น: <code>register</code> ทำงานกับแบบแรก · <code>Controller</code> ทำงานกับแบบที่สอง
+</p>
+
+<h2>2. <code>register</code> — ให้ DOM ถือค่า</h2>
+
+<pre><code>register("email")
+// คืน { name: "email", ref: (node) =&gt; {…}, onChange: (e) =&gt; {…}, onBlur: (e) =&gt; {…} }
+
+&lt;Input id="signup-email" {...register("email")} /&gt;</code></pre>
+
+<p>
+  <strong><code>ref</code> คือตัวหลัก</strong> — react-hook-form เก็บตัวชี้ไปยัง
+  <code>&lt;input&gt;</code> จริงไว้ ตอน submit มันอ่าน <code>node.value</code> ตรงๆ · ค่าไม่ได้อยู่ใน
+  React state <strong>พิมพ์แล้ว component จึงไม่ re-render</strong> ซึ่งเป็นจุดขายหลักของ library นี้
+</p>
+
+<h3>ref ผ่าน component ที่ห่ออยู่ได้ (React 19)</h3>
+<pre><code>function PasswordInput(props: React.ComponentProps&lt;"input"&gt;) {
+  const [visible, setVisible] = useState(false);
+  return &lt;Input {...props} type={visible ? "text" : "password"} /&gt;;
+}
+
+&lt;PasswordInput {...register("password")} /&gt;
+// register → PasswordInput (ref มากับ props) → Input → &lt;input&gt;</code></pre>
+<p>
+  React 19 ส่ง <code>ref</code> เป็น prop ธรรมดา การกระจาย <code>{...props}</code>
+  จึงพา ref ไปถึง <code>&lt;input&gt;</code> · React ก่อน 19 ต้องห่อด้วย <code>forwardRef</code>
+  ถึงจะได้ผลเดียวกัน
+</p>
+
+<h2>3. <code>Controller</code> — ให้ react-hook-form ถือค่า</h2>
+
+<pre><code>&lt;Controller
+  name="category"
+  control={control}
+  render={({ field, fieldState }) =&gt; (
+    &lt;Select value={field.value} onValueChange={field.onChange}&gt;
+      …
+    &lt;/Select&gt;
+  )}
+/&gt;</code></pre>
+
+<ul>
+  <li><code>field</code> = <code>{ name, value, onChange, onBlur, ref, disabled }</code> — react-hook-form ส่งค่าปัจจุบันลงไป component ส่งค่าใหม่ขึ้นมาทาง <code>onChange</code></li>
+  <li><code>fieldState</code> = <code>{ invalid, isTouched, isDirty, error }</code> · <code>invalid</code> เป็น boolean อยู่แล้ว</li>
+</ul>
+
+<h2>4. เลือกยังไง</h2>
+
+<p>
+  doc ของ react-hook-form: <em>"React Hook Form embraces uncontrolled components and native
+  inputs, however it's hard to avoid working with external controlled component … This wrapper
+  component will make it easier."</em> — <strong><code>register</code> คือ default ·
+  <code>Controller</code> คือทางออกเมื่อ <code>register</code> ใช้ไม่ได้</strong>
+</p>
+
+<div class="box">
+  <p><span class="key">เช็คสองข้อ</span></p>
+  <ol>
+    <li>component ส่ง <code>ref</code> ต่อจนถึง <code>&lt;input&gt;</code> / <code>&lt;select&gt;</code> / <code>&lt;textarea&gt;</code> จริงไหม</li>
+    <li>มันเรียก <code>onChange(event)</code> ที่มี <code>event.target.value</code> ไหม</li>
+  </ol>
+  <p>ครบสองข้อ → <code>register</code> · ขาดข้อใด → <code>Controller</code></p>
+</div>
+
+<table class="plain">
+  <thead><tr><th>component รับ props แบบนี้</th><th>ใช้</th></tr></thead>
+  <tbody>
+    <tr><td><code>value</code> + <code>onChange(event)</code> + <code>ref</code> — input ทั่วไป</td><td><code>register</code></td></tr>
+    <tr><td><code>value</code> + <code>onValueChange(string)</code> — Radix Select</td><td><code>Controller</code></td></tr>
+    <tr><td><code>checked</code> + <code>onCheckedChange(boolean)</code> — Radix Checkbox</td><td><code>Controller</code></td></tr>
+    <tr><td><code>selected</code> + <code>onSelect(Date)</code> — date picker</td><td><code>Controller</code></td></tr>
+  </tbody>
+</table>
+<p>ตัวที่ต้องใช้ <code>Controller</code> มักส่ง<strong>ค่า</strong>กลับมาตรงๆ ไม่ใช่ event</p>
+
+<div class="box warn">
+  <p>
+    <span class="key">ห้ามใช้คู่กันในช่องเดียว</span> —
+    <code>&lt;input {...field} {...register("x")} /&gt;</code> ลงทะเบียนช่องเดียวกันสองครั้ง
+  </p>
+</div>
+
+<h2>5. schema — zod กับ <code>zodResolver</code></h2>
+
+<pre><code>const signupSchema = z.object({
+  name: z.string().trim().min(1, "Name is required."),
+  email: z.email("Enter a valid email address."),
+  password: z.string().min(8, "At least 8 characters."),
+});
+type SignupValues = z.infer&lt;typeof signupSchema&gt;;
+
+const { register, handleSubmit, setError, formState: { errors } } = useForm&lt;SignupValues&gt;({
+  resolver: zodResolver(signupSchema),
+  defaultValues: { name: "", email: "", password: "" },
+});</code></pre>
+
+<ul>
+  <li>schema เดียวเป็นทั้ง<strong>กฎ</strong>และ<strong>type</strong> (<code>z.infer</code>) — แก้ที่เดียว สองอย่างไม่มีทางไม่ตรงกัน</li>
+  <li><code>handleSubmit(onSubmit)</code> validate ก่อนเสมอ · <code>onSubmit</code> ถูกเรียกเฉพาะเมื่อผ่าน และได้ <code>data</code> ที่ type ถูกแล้ว</li>
+  <li><strong>schema ฝั่ง client ไม่ใช่ security</strong> — ใครก็ยิง request ด้วย <code>curl</code> ข้ามฟอร์มได้ server ต้องตรวจซ้ำทุกฟิลด์</li>
+</ul>
+
+<h2>6. <code>defaultValues</code> — ใส่ทั้งฟอร์มเสมอ</h2>
+
+<p>
+  doc แนะนำให้ใส่ <code>defaultValues</code> ทั้งฟอร์ม และ<em>ไม่ใช้ <code>undefined</code></em>
+  เป็นค่าเริ่มต้น · ไม่ใส่ก็ยัง validate ถูก เพราะ input แบบ uncontrolled อ่าน <code>""</code>
+  จาก DOM ได้ · แต่สามอย่างนี้เทียบกับ <code>defaultValues</code>:
+</p>
+<table>
+  <thead><tr><th>API</th><th>ใช้ทำอะไร</th></tr></thead>
+  <tbody>
+    <tr><td>isDirty</td><td>"มีช่องไหนต่างจากค่าเริ่มต้นไหม" — ปิดปุ่ม Save จนกว่าจะแก้อะไรสักอย่าง</td></tr>
+    <tr><td>watch</td><td>อ่านค่าสดๆ ระหว่างพิมพ์</td></tr>
+    <tr><td>reset</td><td>คืนฟอร์มเป็นค่าเริ่มต้น</td></tr>
+  </tbody>
+</table>
+<p>
+  ไม่มี <code>defaultValues</code> แล้วฟอร์มไม่ได้พังทันที — มันตอบผิดเงียบๆ วันที่เริ่มใช้สามตัวนี้
+  · ฟอร์มแก้ไขข้อมูลที่ต้องเติมค่าเดิมและคุมปุ่ม Save คือที่แรกที่จะเจอ
+</p>
+
+<h2>7. <code>errors</code> — รูปร่าง และการตั้งเอง</h2>
+
+<h3><code>errors.email</code> เป็น object ไม่ใช่ string</h3>
+<pre><code>// submit ฟอร์มเปล่า
+errors = {
+  name:  { type: "too_small", message: "Name is required.",            ref: &lt;input&gt; },
+  email: { type: "invalid_format", message: "Enter a valid email address.", ref: &lt;input&gt; },
+  // password ผ่าน → ไม่มี key นี้เลย
+}</code></pre>
+<p>ข้อความอยู่ที่ <code>errors.email.message</code> · render <code>{errors.email}</code> ตรงๆ ไม่ได้</p>
+
+<h3><code>errors.root</code> — error ของทั้งฟอร์ม</h3>
+<pre><code>errors.email   → ช่อง email ผิด       ← ผูกกับ input
+errors.root    → เรื่องของทั้งฟอร์ม   ← ไม่ผูกกับ input ไหน: server ล่ม, เน็ตหลุด</code></pre>
+<ul>
+  <li><code>root</code> เป็นชื่อสงวน · ห้ามตั้งชื่อ field ว่า <code>root</code></li>
+  <li>doc: error ที่ key <code>root</code> <strong>ถูกล้างเองตอน submit ครั้งถัดไป</strong> — ต่างจาก error ของ field ที่หายเมื่อค่าผ่าน validation</li>
+  <li>doc ใช้ <code>"root.serverError"</code> ในตัวอย่าง · ถ้าฟอร์มมี error ระดับฟอร์มแบบเดียว <code>"root"</code> เปล่าๆ ก็พอ</li>
+</ul>
+
+<h3>error จาก server เข้าทางเดียวกับ error จาก zod</h3>
+<pre><code>async function onSubmit(values: SignupValues) {
+  try {
+    await createUser.mutateAsync(values);
+  } catch (error) {
+    if (isAxiosError(error) &amp;&amp; error.response?.status === 409) {
+      setError("email", { message: "That email is already in use." }, { shouldFocus: true });
+      return;
+    }
+    setError("root", { message: "Could not create the account. Try again." });
+  }
+}</code></pre>
+<ul>
+  <li>409 รู้ว่าช่องไหนผิด → ตั้ง error ที่ช่องนั้น · error อื่นบอกไม่ได้ว่าช่องไหน → <code>root</code></li>
+  <li><code>shouldFocus: true</code> ย้าย cursor ไปที่ช่องที่ต้องแก้ ผ่าน <code>ref</code> ที่ <code>register</code> เก็บไว้ · ไม่ใส่ cursor ค้างที่ปุ่ม submit</li>
+</ul>
+
+<h2>8. <code>Field</code> ของ shadcn — หน้าตาล้วนๆ</h2>
+
+<table>
+  <thead><tr><th>ชิ้น</th><th>หน้าที่</th></tr></thead>
+  <tbody>
+    <tr><td>FieldGroup</td><td>ครอบทุก field ในฟอร์ม จัดระยะห่าง</td></tr>
+    <tr><td>Field</td><td>ครอบหนึ่ง field · รับ <code>data-invalid</code> แล้วเปลี่ยน label เป็นสีแดง</td></tr>
+    <tr><td>FieldLabel</td><td>label</td></tr>
+    <tr><td>FieldDescription</td><td>คำอธิบายที่แสดงตลอด</td></tr>
+    <tr><td>FieldError</td><td>ข้อความ error</td></tr>
+    <tr><td>FieldSet + FieldLegend</td><td>กลุ่ม radio หรือ checkbox ที่ตอบคำถามเดียว</td></tr>
+  </tbody>
+</table>
+
+<h3><code>FieldError</code> ตัดสินใจยังไง</h3>
+<pre><code>มี children ไหม            → มี: แสดง children (errors ถูกเมิน)
+errors ว่างหรือไม่ส่งมา     → return null — ไม่ render อะไรเลย
+errors มี 1 ข้อความ         → แสดงเป็นข้อความเดียว
+errors มีหลายข้อความ        → แสดงเป็น &lt;ul&gt; (ข้อความซ้ำถูกตัดออกก่อน)</code></pre>
+<ul>
+  <li>รับ <code>errors={[errors.email]}</code> แล้วขุด <code>.message</code> ให้เอง · <code>children</code> รับ string ที่เราขุดเอง · ส่งทั้งคู่ <code>children</code> ชนะเงียบๆ → เลือกท่าเดียว</li>
+  <li>คืน <code>null</code> เมื่อไม่มี error → ไม่ต้องครอบด้วย <code>{errors.email &amp;&amp; …}</code></li>
+  <li>มี <code>role="alert"</code> → screen reader อ่านออกเสียงทันทีที่ข้อความโผล่</li>
+</ul>
+
+<h3>สิ่งที่ <code>Field</code> ไม่ทำ และตั้งใจไม่ทำ</h3>
+<p>
+  ไม่สร้าง <code>id</code> · ไม่ต่อ <code>htmlFor</code> · ไม่ตั้ง <code>aria-invalid</code> ·
+  ไม่ต่อ <code>aria-describedby</code> — เพราะมันต้องใช้ได้กับ react-hook-form, TanStack Form
+  หรือ Server Actions เหมือนกัน · <strong>ทุกตัวอย่างใน doc ของ shadcn เขียน id และ aria เองด้วยมือ</strong>
+</p>
+<p>
+  เห็น markup ซ้ำทุก field แล้วอยากห่อเป็น <code>FormField</code> ของตัวเอง — ดู
+  <a href="when-to-extract-a-component.html">เมื่อไหร่ควรแยก component</a> ข้อ 5 ก่อน: wrapper
+  แบบนั้นแก้ปัญหาที่ library ไม่ได้มี และรูปร่างที่ doc เขียนไว้คือรูปร่างที่ tutorial และผลค้นหาจะตรงกับโค้ดเรา
+</p>
+
+<h2>9. หนึ่ง field หน้าตานี้</h2>
+
+<pre><code>&lt;Field data-invalid={!!errors.email}&gt;
+  &lt;FieldLabel htmlFor="signup-email"&gt;Email&lt;/FieldLabel&gt;
+  &lt;Input
+    id="signup-email"
+    type="email"
+    aria-invalid={!!errors.email}
+    {...register("email")}
+  /&gt;
+  &lt;FieldError errors={[errors.email]} /&gt;
+&lt;/Field&gt;</code></pre>
+
+<h3>ทำไมต้อง <code>!!</code></h3>
+<p>
+  <code>errors.email</code> เป็น object หรือ <code>undefined</code> แต่ <code>aria-invalid</code>
+  และ <code>data-invalid</code> ต้องการ boolean · DOM attribute เก็บได้แค่ string ถ้าส่ง object
+  ตรงๆ React แปลงด้วย <code>String(object)</code>:
+</p>
+<pre><code>data-invalid={errors.email}   →  &lt;div data-invalid="[object Object]"&gt;
+                                  CSS ที่รอ data-invalid="true" ไม่ match
+                                  label ไม่แดง ไม่มี error ไม่มี warning</code></pre>
+<p>
+  <code>!!</code> <strong>แปลง</strong>ค่าเป็น boolean — ใช้ตอนที่ boolean เป็น<em>ผลลัพธ์</em>
+  ที่ต้องส่งต่อ · ส่วนใน <code>if (error)</code> ซึ่งเป็น<em>เงื่อนไข</em> JavaScript แปลงให้อยู่แล้ว ไม่ต้องใส่
+</p>
+
+<h3>ที่ท่านี้ไม่เหมาะ</h3>
+<table class="plain">
+  <thead><tr><th>กรณี</th><th>ใช้แทน</th></tr></thead>
+  <tbody>
+    <tr><td>checkbox / switch ที่ label อยู่ข้างขวา</td><td><code>&lt;Field orientation="horizontal"&gt;</code></td></tr>
+    <tr><td>กลุ่ม radio หรือ checkbox ที่ตอบคำถามเดียว</td><td><code>FieldSet</code> + <code>FieldLegend</code> — กลุ่มไม่ได้มี <code>&lt;label for&gt;</code> ตัวเดียว ใช้ท่าข้างบนแล้ว screen reader อ่านผิด</td></tr>
+  </tbody>
+</table>
+
+<h2>10. กับดักรวม</h2>
+<ul>
+  <li><code>{...field}</code> กับ <code>{...register()}</code> ในช่องเดียวกัน — ลงทะเบียนซ้ำ</li>
+  <li><code>errors.x</code> ไม่ใช่ string ต้อง <code>.message</code></li>
+  <li>ลืม <code>noValidate</code> บน <code>&lt;form&gt;</code> → browser แสดง validation ของตัวเองแข่งกับ zod</li>
+  <li>ส่ง object ให้ attribute ที่ต้องการ boolean → <code>"[object Object]"</code> ที่ไม่มีอะไรเตือน</li>
+  <li>ไม่มี <code>defaultValues</code> → ไม่มีอะไรแดง จนวันที่ใช้ <code>isDirty</code> หรือ <code>reset</code> แล้วมันตอบผิดเงียบๆ</li>
+</ul>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong><code>register</code> คือ default เพราะ react-hook-form อ่านค่าจาก
+    DOM ผ่าน ref · <code>Controller</code> ใช้เมื่อ component ไม่ส่ง ref ถึง input หรือไม่ยิง
+    <code>onChange(event)</code></strong> ·
+    <strong><code>errors.x</code> เป็น object ข้อความอยู่ที่ <code>.message</code> · error จาก
+    server เข้าทาง <code>setError</code> ช่องเดียวกับ zod และ error ที่ไม่ใช่ของช่องไหนไปที่ <code>root</code></strong> ·
+    <strong><code>Field</code> เป็น markup ล้วน id, htmlFor และ aria ต่อเองด้วยมือ — doc ของมันก็ทำแบบนั้นทุกตัวอย่าง</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

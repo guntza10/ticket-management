@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authentication, Session และ Authorization</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Authentication, Session และ Authorization</h1>
+<p class="lede">
+  คำว่า "auth" รวมสามเรื่องที่แยกกัน และ server ทำสามเรื่องนี้ตามลำดับทุกครั้งที่มี request
+  · 401 กับ 403 ต่างกันตรงไหน · session เก็บแบบ server-side หรือ JWT เลือกยังไง
+</p>
+<nav class="see">อ่านต่อ: <a href="cookie-security.html">Cookie security</a> · <a href="encryption-vs-hashing.html">Encryption vs Hashing</a></nav>
+
+<h2>1. สามด่าน เรียงตามลำดับ</h2>
+
+<pre><code>request เข้ามา
+  ↓
+① Authentication (AuthN) — "คนนี้คือใคร ตัวจริงไหม?"           ← ตอน login
+  ↓ ผ่าน → server สร้าง session
+② Session                — "จำได้ว่าคนนี้ login แล้ว"            ← ทุก request หลัง login
+  ↓ session ยังใช้ได้
+③ Authorization (AuthZ)  — "คนนี้มีสิทธิ์ทำ action นี้ไหม?"
+  ↓ ผ่าน
+handler ทำงาน</code></pre>
+
+<p>
+  ด่านหลัง <strong>ใช้ผลของด่านหน้า</strong> — AuthZ ต้องรู้ก่อนว่า request นี้เป็นของใคร
+  และมี role อะไร ซึ่งเป็นสิ่งที่ด่าน ① และ ② หามาให้ ลำดับจึงสลับไม่ได้
+</p>
+
+<h2>2. Authentication — พิสูจน์ว่าเป็นใคร</h2>
+
+<p>เกิดตอน login · server ทำสี่อย่าง:</p>
+<ol>
+  <li>รับ email กับ password</li>
+  <li>หา user จาก email ใน database</li>
+  <li>เอา password ที่กรอกมา hash แล้วเทียบกับ <strong>hash</strong> ที่เก็บไว้ (database ไม่เก็บ password ตรงๆ — ดู <a href="encryption-vs-hashing.html">Encryption vs Hashing</a>)</li>
+  <li>ตรงกัน → server รู้แล้วว่าเป็น user คนนี้</li>
+</ol>
+<p>ด่านนี้ตอบแค่ "เป็นใคร" ยังไม่ได้ตอบว่า "ทำอะไรได้"</p>
+
+<h2>3. Session — จำว่าใคร login แล้ว</h2>
+
+<p>
+  HTTP เป็น <strong>stateless</strong> แปลว่าแต่ละ request เป็นอิสระ server ไม่จำ request
+  ก่อนหน้า ถ้าไม่มี session ผู้ใช้ต้องส่ง password มาใหม่ทุกครั้งที่คลิก
+</p>
+<ol>
+  <li>AuthN ผ่าน → server สร้าง session ผูกกับ user</li>
+  <li>server ส่งตัวระบุ session กลับไปใน <code>Set-Cookie</code></li>
+  <li>request ถัดๆ ไป browser แนบ cookie นั้นมาเอง → server รู้ว่าเป็นใครโดยไม่ต้องถาม password</li>
+</ol>
+<p>
+  session มีวงจรสี่ช่วงที่ server ต้องดูแล: <strong>สร้าง</strong> (login) · <strong>ตรวจ</strong>
+  (ทุก request) · <strong>หมดอายุ</strong> (ครบเวลา) · <strong>ทำลาย</strong> (logout หรือ admin ระงับบัญชี)
+</p>
+
+<h2>4. Authorization — ตรวจว่ามีสิทธิ์ไหม</h2>
+
+<p>เกิด<strong>หลัง</strong>รู้ว่าเป็นใคร แอปส่วนใหญ่ตัดสินด้วย role เช่น:</p>
+<table class="plain">
+  <thead><tr><th>role</th><th>ทำอะไรได้</th></tr></thead>
+  <tbody>
+    <tr><td><code>editor</code></td><td>สร้าง แก้ ลบ บทความ</td></tr>
+    <tr><td><code>admin</code></td><td>ทุกอย่างที่ editor ทำได้ + จัดการบัญชีผู้ใช้</td></tr>
+  </tbody>
+</table>
+
+<pre><code>app.delete("/api/users/:id", requireAuth, (req, res, next) =&gt; {
+  if (res.locals.session.user.role !== "admin") {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  next();
+}, deleteUserHandler);</code></pre>
+<p class="cap">editor ที่ login ถูกต้องยิง request นี้ได้ <code>403</code> — ผ่านด่าน ①② แต่ตกด่าน ③</p>
+
+<h2>5. 401 vs 403</h2>
+
+<table class="plain">
+  <thead><tr><th>status</th><th>ความหมาย</th><th>ตกด่านไหน</th></tr></thead>
+  <tbody>
+    <tr><td><strong>401</strong> Unauthorized</td><td>server ไม่รู้ว่าคุณเป็นใคร</td><td>① หรือ ② — ไม่ได้ login, session หมดอายุ</td></tr>
+    <tr><td><strong>403</strong> Forbidden</td><td>server รู้ว่าคุณเป็นใคร แต่ role ไม่พอ</td><td>③</td></tr>
+  </tbody>
+</table>
+
+<div class="box warn">
+  <p>
+    <span class="key">ชื่อ 401 คือ "Unauthorized" แต่ความหมายจริงคือ unauthenticated</span>
+    — ชื่อนี้ตั้งไว้ใน spec ของ HTTP ตั้งแต่แรก และเป็นจุดที่คนสับสนมากที่สุด
+  </p>
+</div>
+
+<ul>
+  <li><strong>ได้ 403 แปลว่าผ่าน AuthN มาแล้วเสมอ</strong> — server ต้องรู้ก่อนว่าคุณเป็นใคร ถึงจะบอกได้ว่าคุณไม่มีสิทธิ์</li>
+  <li>
+    <strong>ตกด่านไหนก่อน ได้ status ของด่านนั้น</strong> — admin ที่ session หมดอายุแล้วกดลบ user
+    ได้ <strong>401</strong> ไม่ใช่ 200 แม้ role ของเขาจะมีสิทธิ์ เพราะ request ไม่ผ่านด่าน ② ไปถึงด่าน ③
+  </li>
+</ul>
+
+<h2>6. Session เก็บไว้ที่ไหน — สองแบบ</h2>
+
+<p>
+  ทั้งสองแบบตอบคำถามเดียวกัน: request ที่ 2, 3, 4 … <strong>server รู้ได้ยังไงว่า cookie
+  เป็นของจริง และเป็นของใคร</strong> เส้นแบ่งอยู่ที่ "ข้อมูลจริงของ session อยู่ที่ไหน"
+</p>
+
+<h3>A. Server-side session</h3>
+<pre><code>cookie:   session_token=k8Fq2…            ← ค่าสุ่ม ไม่มีความหมายในตัว
+
+database: session
+          token    | user_id | expires_at
+          k8Fq2…   | 42      | 2026-12-13 10:00</code></pre>
+<p>ทุก request → server เอา token ไปค้นในตาราง <code>session</code> แล้วได้ user กลับมา</p>
+
+<h3>B. JWT (token-based)</h3>
+<pre><code>cookie: eyJhbGciOi… = { "userId": 42, "role": "admin", "exp": 1765620000 } + signature</code></pre>
+<p>
+  ข้อมูลอยู่ <strong>ในตัว token</strong> · server เซ็น signature ด้วย secret key ตอนออก token
+  และทุก request แค่ตรวจ signature ด้วย key เดิม — แก้ <code>role</code> ใน token แล้ว
+  signature จะไม่ตรง · server ไม่ต้องค้น database
+</p>
+
+<table class="plain">
+  <thead><tr><th>ประเด็น</th><th>A: Server-side</th><th>B: JWT</th></tr></thead>
+  <tbody>
+    <tr><td>ค้น database ทุก request</td><td>ต้อง</td><td>ไม่ต้อง</td></tr>
+    <tr><td>ยกเลิก session ทันที (logout, ระงับบัญชี)</td><td><strong>ง่าย</strong> — ลบ row ทิ้ง request ถัดไปได้ 401</td><td><strong>ทำไม่ได้</strong> — token ใช้ได้จนถึง <code>exp</code></td></tr>
+    <tr><td>role ที่ server เห็น</td><td>ค่าล่าสุดใน database</td><td>ค่าตอนออก token</td></tr>
+    <tr><td>ขยายเป็นหลาย server</td><td>ต้องมี store กลาง เช่น database เดียวกันหรือ Redis</td><td>ง่าย — ทุก server ใช้ secret เดียวกัน</td></tr>
+  </tbody>
+</table>
+
+<h3>สองข้อที่ JWT แลกไป</h3>
+<ol>
+  <li>
+    <strong>ถอนไม่ได้</strong> — server ไม่ได้เก็บอะไรไว้ จึงไม่มีอะไรให้ลบ token ที่ออกไปแล้ว
+    ใช้ได้จนหมดอายุ แม้ผู้ใช้จะกด logout
+  </li>
+  <li>
+    <strong>ข้อมูลเก่า</strong> — admin ถอด role <code>admin</code> ของ user คนหนึ่งตอน 10:00
+    แต่ token ที่ออกตอน 09:00 ยังเขียนว่า <code>"role": "admin"</code> server ที่ไม่ค้น
+    database จะเชื่อ token จนกว่ามันหมดอายุ
+  </li>
+</ol>
+<p>
+  ระบบที่ใช้ JWT จึงมักออก <strong>access token อายุสั้น</strong> (เช่น 15 นาที) คู่กับ
+  <strong>refresh token อายุยาว</strong> เพื่อให้ช่วงที่ข้อมูลเก่าสั้นลง
+</p>
+
+<h3>เลือกยังไง</h3>
+<div class="box">
+  <p>
+    <span class="key">ต้องระงับบัญชีหรือเปลี่ยน role ให้มีผลทันทีไหม?</span> ต้อง →
+    server-side session · server เดียวหรือ database เดียวอยู่แล้ว ต้นทุนการค้นต่อ request
+    ก็แค่ query หนึ่งครั้งด้วย index บน <code>token</code>
+  </p>
+  <p>
+    JWT คุ้มเมื่อมีหลาย service ที่ต้องตรวจตัวตนโดยไม่อยากเรียก database กลาง และยอมรับได้ว่า
+    การถอนสิทธิ์จะช้าไปเท่าอายุ access token
+  </p>
+</div>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>AuthN → Session → AuthZ เป็นสามด่านที่สลับลำดับไม่ได้
+    เพราะด่านหลังใช้ผลของด่านหน้า</strong> ·
+    <strong>401 = server ไม่รู้ว่าคุณเป็นใคร · 403 = รู้ แต่ role ไม่พอ</strong> ·
+    <strong>server-side session ถอนได้ทันทีเพราะข้อมูลอยู่ที่ server ส่วน JWT ถอนไม่ได้
+    เพราะข้อมูลอยู่ในตัว token</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

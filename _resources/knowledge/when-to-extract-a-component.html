@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เมื่อไหร่ควรแยก component</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>เมื่อไหร่ควรแยก component</h1>
+<p class="lede">
+  คำถามไม่ใช่ "ไฟล์นี้ยาวไปไหม" · React ตอบไว้แล้วสองประโยค และทั้งสองประโยคไม่พูดถึง reuse ·
+  ที่เหลือคือสองเรื่องที่ React ไม่ได้พูด: ของที่ไม่ตรงกับข้อมูลชิ้นไหน และจะมองเห็น candidate ได้ยังไง
+</p>
+<nav class="see">เกี่ยวข้อง: <a href="forms-react-hook-form-and-field.html">Forms — react-hook-form กับ Field</a></nav>
+
+<h2>1. กฎของ React — สองประโยค</h2>
+
+<div class="box">
+  <p>"a component should ideally only be concerned with one thing. If it ends up growing, it should be decomposed into smaller subcomponents."</p>
+  <p>"Separate your UI into components, where each component matches one piece of your data model."</p>
+</div>
+
+<p>
+  ตัวอย่างใน doc ของ React — <code>Recipe</code> แยกจาก <code>RecipeList</code>,
+  <code>Report</code> แยกจาก <code>ReportList</code> — <strong>ทุกตัวมีที่เรียกใช้ที่เดียว</strong>
+  · การ reuse ไม่ใช่เงื่อนไขของการแยก
+</p>
+
+<h2>2. "โต" วัดที่จำนวนเรื่อง ไม่ใช่จำนวนบรรทัด</h2>
+
+<table class="plain">
+  <thead><tr><th>component</th><th>ยาว</th><th>รับผิดชอบ</th><th>ผล</th></tr></thead>
+  <tbody>
+    <tr><td><code>EditProfileForm</code></td><td>110 บรรทัด</td><td>1 — ฟอร์มแก้โปรไฟล์ (schema, สามช่อง, submit)</td><td>ไม่แยก</td></tr>
+    <tr><td><code>UsersPage</code></td><td>140 บรรทัด</td><td>2 — ดึงรายชื่อทั้งก้อน <strong>และ</strong> ตัดสินว่าแต่ละแถวหน้าตายังไง (จาง, มีป้าย, มีปุ่มอะไร)</td><td>แยกแถวออก</td></tr>
+  </tbody>
+</table>
+
+<p>
+  ความยาวส่วนใหญ่ของ component คือ markup · ฟอร์มสามช่องยาวร้อยกว่าบรรทัดได้โดยทำเรื่องเดียว ·
+  และ <code>UsersPage</code> ตรงกับประโยคที่สองด้วย: <strong>แถวหนึ่งแถว = user หนึ่งคนในตาราง
+  <code>users</code></strong> — ของชิ้นนี้มีตัวตนก่อนใครจะเขียนโค้ด เพราะ database มีแถวนั้น
+</p>
+
+<h2>3. สองชนิด — extraction กับ abstraction</h2>
+
+<p>ก่อนตัดสินว่าควรแยกไหม ต้องรู้ก่อนว่าของที่กำลังจะแยกเป็นชนิดไหน เพราะสองชนิดใช้เกณฑ์ต่างกัน:</p>
+
+<table class="plain">
+  <thead><tr><th></th><th>extraction</th><th>abstraction</th></tr></thead>
+  <tbody>
+    <tr><td>คืออะไร</td><td>ชิ้นของ UI ที่ตรงกับข้อมูลหนึ่งชิ้น หรือรับผิดชอบเรื่องเดียว — แถว, การ์ด, ฟอร์ม</td><td>ของที่ครอบของอื่นไว้ให้หลายที่ใช้ร่วม — wrapper, field กลาง, layout กลาง</td></tr>
+    <tr><td>แยกเมื่อ</td><td>ตรงกับสองประโยคของ React — <strong>ไม่ต้องรอที่ใช้ที่สอง</strong></td><td><strong>มีไฟล์ที่สองที่ import มันจริงแล้ว</strong></td></tr>
+  </tbody>
+</table>
+
+<h3>บอกได้ยังไงว่าเป็นชนิดไหน — ดูที่ props</h3>
+<div class="box">
+  <p>
+    <span class="key">มี prop ตัวไหนที่มีอยู่เพียงเพราะที่เรียกใช้สองที่ต้องการต่างกันไหม?</span>
+    มี → abstraction · ไม่มี → extraction
+  </p>
+</div>
+<pre><code>// abstraction — prop "none" มีเพราะ dropdown หนึ่งต้องมีตัวเลือก "ไม่ระบุ" อีกตัวห้ามมี
+&lt;FieldSelect options={STATUSES} value={status} onChange={setStatus} /&gt;
+&lt;FieldSelect options={CATEGORIES} value={category} onChange={setCategory}
+             none={{ label: "Unclassified", onSelect: () =&gt; setCategory(null) }} /&gt;
+
+// extraction — prop ทุกตัวมีเพราะที่เรียกใช้ที่เดียวบังเอิญถือมันอยู่
+&lt;OrderCard order={order} isSaving={mutation.isPending} /&gt;</code></pre>
+
+<p>
+  "คนเรียกไม่ต้องรู้ว่าข้างในทำงานยังไง" ใช้แยกสองชนิดนี้ไม่ได้ — ประโยคนี้จริงกับทุก component
+  ที่ถูกแยกออกมา · <strong>ทำไมการตั้งชื่อถูกสำคัญ:</strong> เรียก extraction ว่า abstraction →
+  นั่งรอที่ใช้ที่สองซึ่งไม่มีวันมา · เรียก abstraction ว่า extraction → ได้ props ที่เดาจากที่ใช้ที่เดียว
+</p>
+
+<h3>ทำไม abstraction ต้องรอที่ใช้ที่สอง</h3>
+<p>
+  props ของมันไม่มีข้อมูลชิ้นไหนกำหนด <strong>เราเดา</strong> — และสิ่งที่บอกได้ว่าเดาถูกหรือผิด
+  คือที่ใช้ที่สอง · นับตรงตัว: <strong>นับไฟล์ที่เขียน <code>import</code></strong>
+</p>
+<table class="plain">
+  <thead><tr><th>สิ่งที่เห็น</th><th>นับได้</th></tr></thead>
+  <tbody>
+    <tr><td><code>UsersTable</code> map แล้ว render <code>UserRow</code> 30 แถว</td><td>1 ไฟล์</td></tr>
+    <tr><td>มี <code>useCreateUser</code> แล้วเขียน <code>useUpdateUser</code> ที่หน้าตาคล้ายกัน</td><td>ไม่ใช่ที่ใช้ที่สอง — เป็น hook ตัวที่สองที่คล้ายตัวแรก</td></tr>
+    <tr><td>ไฟล์ test ที่ import มัน</td><td>ไม่นับ — ไม่ใช่ส่วนของแอป</td></tr>
+  </tbody>
+</table>
+
+<h2>4. มองเห็น candidate ได้ยังไง</h2>
+
+<p>
+  สองประโยคของ React บอกว่า<strong>ตัดสิน</strong>ของที่เจอแล้วยังไง แต่ไม่ได้บอกว่าจะ<strong>เจอ</strong>
+  ยังไง · ความผิดพลาดที่เกิดบ่อยกว่าการตัดสินผิด คือมองไม่เห็นตั้งแต่แรก
+</p>
+
+<div class="box warn">
+  <p>
+    <span class="key">React พูดถึงสองครึ่งเสมอ</span> — <code>Recipe</code> <strong>คู่กับ</strong>
+    <code>RecipeList</code> · ครึ่งหนึ่งตรงกับ record หนึ่งชิ้น อีกครึ่งตรงกับคอลเลกชัน ·
+    ถ้าถามแค่ "อะไรตรงกับหนึ่งแถว" จะเจอแถว แล้วรายงานว่าสำรวจครบ ทั้งที่ตัวตารางซึ่งถือ
+    หัวตาราง, skeleton, แถวว่าง และการสลับสามสถานะ ไม่เคยถูกพิจารณาเลย
+  </p>
+</div>
+
+<h3>trigger ที่มองเห็นได้ในโค้ด</h3>
+<table class="plain">
+  <thead><tr><th>เห็นอะไร</th><th>แปลว่า</th><th>ทำอะไร</th></tr></thead>
+  <tbody>
+    <tr><td><code>.map()</code> วนข้อมูล อยู่ใน component ที่ทำอย่างอื่นด้วย</td><td>item ตรงกับ record หนึ่งชิ้น</td><td>แยก item</td></tr>
+    <tr><td>container ที่โครงสร้างต้องตรงกับ item — หัวตาราง, <code>colSpan</code>, skeleton ที่ต้องมีเซลล์เท่าจำนวนคอลัมน์</td><td>container ตรงกับคอลเลกชัน</td><td>แยก container</td></tr>
+    <tr><td><strong>สองไฟล์ขึ้นไปที่ต้องตกลงกันเรื่องจำนวน ลำดับ หรือรูปร่าง โดยไม่มีอะไรบังคับ</strong></td><td>เส้นแบ่งอยู่ผิดที่</td><td>รวมไว้ไฟล์เดียว <strong>และเขียน test ยืนยันข้อตกลงนั้น</strong></td></tr>
+    <tr><td>render สามสถานะขึ้นไป (pending / ว่าง / error / มีข้อมูล) แตกกิ่งอยู่ในหน้า</td><td>การสลับสถานะเป็นของสิ่งที่ถูกวาด ไม่ใช่ของหน้า</td><td>แยกสิ่งที่ถูกวาด</td></tr>
+    <tr><td>หน้าหนึ่งหน้าถือ markup ของหลายสิ่ง ที่แต่ละสิ่งอธิบายได้ในประโยคของตัวเอง</td><td>หน้ามีหน้าที่ดึงข้อมูลและจัดวาง</td><td>แยกแต่ละสิ่ง เหลือหน้าที่ดึงหนึ่งครั้งแล้วจัดวาง</td></tr>
+  </tbody>
+</table>
+<p>
+  trigger สร้าง<strong>candidate</strong> ไม่ใช่คำตัดสิน · ลิงก์ "กลับ" เจ็ดบรรทัดที่ไม่มี state
+  ไม่มีเงื่อนไข และมีที่ใช้ที่เดียว ยังตกเกณฑ์ข้อ 6 ได้
+</p>
+
+<h3>ขั้นตอนเวลาสำรวจทั้งโปรเจกต์</h3>
+<ol>
+  <li>ถาม<strong>ทุก</strong> trigger ไม่ใช่หยุดที่ตัวแรกที่ตรง</li>
+  <li>รายงานว่าถามอะไรไปบ้าง — "สำรวจ 14 ไฟล์ เจอ 1" ไม่ได้บอกว่ามองหาอะไร</li>
+  <li>แอปที่มีตาราง มีลิสต์ มี dialog หลายตัว แล้วได้ candidate ตัวเดียว → สำรวจใหม่ก่อนเชื่อ</li>
+</ol>
+
+<h3>ข้อตกลงระหว่างชิ้น ต้องมี test ยืนยัน</h3>
+<p>การรวมไว้ไฟล์เดียวทำให้<em>สังเกตเห็นง่าย</em> · test ทำให้<em>ส่งของที่ผิดออกไปไม่ได้</em>:</p>
+<pre><code>// เทียบกับจำนวนหัวตารางที่ render ออกมาจริง — ไม่ใช่เลข 5
+const columnCount = within(headerRow).getAllByRole("columnheader").length;
+
+expect(within(skeletonRow).getAllByRole("cell")).toHaveLength(columnCount);
+expect(within(dataRow).getAllByRole("cell")).toHaveLength(columnCount);
+expect(emptyCell).toHaveAttribute("colspan", String(columnCount));</code></pre>
+<p>
+  เพิ่ม <code>&lt;TableHead&gt;</code> หนึ่งช่องแล้วลืมที่เหลือ → test แดงสามตัว · ถ้าเทียบกับ
+  <code>5</code> ตรงๆ จะเพิ่มคอลัมน์แล้วยังเขียว ซึ่งไม่ได้ทดสอบอะไร
+</p>
+
+<div class="box warn">
+  <p>
+    <span class="key">ข้อยกเว้นเดียวที่การแยกทำให้แย่ลง:</span> skeleton กับสิ่งที่มันยืนแทน
+    ต้องหน้าตาตรงกัน ไม่งั้นหน้าเว็บกระตุกตอนข้อมูลมาถึง · แยก skeleton ไปไว้ไฟล์ของตัวเอง →
+    ข้อตกลงนั้นกระจายไปสองไฟล์โดยไม่มีอะไรบอกตอนมันพัง · ให้อยู่ไฟล์เดียวกับสิ่งที่มันยืนแทน
+    พร้อม test ข้างบน
+  </p>
+</div>
+
+<h2>5. ตัวอย่าง abstraction ที่แยกเร็วเกินไป — <code>FormField</code></h2>
+
+<p>ฟอร์มหนึ่งมีสามก้อนนี้:</p>
+<pre><code>&lt;Field data-invalid={!!errors.name}&gt;
+  &lt;FieldLabel htmlFor="profile-name"&gt;Name&lt;/FieldLabel&gt;
+  &lt;Input id="profile-name" aria-invalid={!!errors.name} {...register("name")} /&gt;
+  &lt;FieldError errors={[errors.name]} /&gt;
+&lt;/Field&gt;</code></pre>
+
+<p>
+  เห็นซ้ำสามรอบ เลยห่อเป็น <code>FormField</code> · แต่ <code>FormField</code> ไม่ตรงกับ
+  ข้อมูลชิ้นไหน ไม่มีตารางชื่อนี้ — มันเกิดจากการเห็น markup คล้ายกัน props จึงต้องเดาจากสามช่องที่เห็น:
+  <code>{ label, error, children }</code> · และแค่ในฟอร์มเดียวก็ไม่พอดีแล้ว:
+</p>
+<ul>
+  <li><code>name</code>, <code>email</code> — label + input + error · ตรงที่เดา</li>
+  <li><code>password</code> — มี <code>FieldDescription</code> เพิ่ม และใช้ <code>PasswordInput</code> ไม่ใช่ <code>Input</code></li>
+</ul>
+<p>
+  วันที่ฟอร์มถัดไปมี dropdown หรือ textarea props ที่เดาไว้ก็ไม่พออีก ต้องกลับไปแก้
+  <code>FormField</code> ซึ่งกระทบทุกช่องที่ใช้มัน
+</p>
+<p>
+  <strong>เหตุผลที่ตัดสินจริง:</strong> doc ของ shadcn บอกว่า <code>Field</code> เป็น markup เปล่า และ
+  <strong>ทุกตัวอย่างต่อ <code>id</code> / <code>htmlFor</code> / <code>aria-invalid</code> ด้วยมือ</strong>
+  · wrapper ที่เขียน "เพื่อแก้" เรื่องนี้ คือการแก้ปัญหาที่ library ไม่ได้มี · รูปร่างที่ doc
+  เขียนไว้คือรูปร่างที่ tutorial, ผลค้นหา และตัวเราตอนกลับมาอ่าน doc จะเห็นตรงกัน
+</p>
+
+<h2>6. ตัวอย่าง extraction ที่คุ้ม — แถวของตาราง</h2>
+
+<p>
+  แถวของตาราง user ตัดสินสามอย่าง: แถวจางไหม (บัญชีถูกลบ) · มีป้าย <code>Deleted</code> ไหม ·
+  มีปุ่มอะไร (admin ลบไม่ได้) · <strong>ก่อนแยก</strong> test ต้องไปถึงแถวผ่านทั้งหน้า:
+</p>
+<pre><code>render หน้า → mock API ให้ตอบรายชื่อ → QueryClientProvider → Router → แล้วค่อยหาแถว</code></pre>
+<p><strong>หลังแยก</strong> test ส่ง prop ตัวเดียว:</p>
+<pre><code>render(
+  &lt;Table&gt;&lt;TableBody&gt;
+    &lt;UserRow user={{ ...activeUser, deletedAt: "2026-01-01T00:00:00Z" }} /&gt;
+  &lt;/TableBody&gt;&lt;/Table&gt;,
+);
+
+it("shows a live user with both actions");
+it("badges a deleted user and offers no actions");
+it("lets an admin be edited but not deleted");</code></pre>
+<p class="cap">
+  ยังต้องห่อด้วย <code>&lt;Table&gt;&lt;TableBody&gt;</code> เพราะ <code>&lt;tr&gt;</code> ลอยๆ
+  เป็น DOM ที่ไม่ถูกต้อง และ cell จะไม่มี role <code>cell</code>
+</p>
+<p>
+  ผลตอบแทนที่จับต้องได้คือ test ที่เล็งตรงจุด · จำนวนบรรทัดที่ลดลงของหน้าเป็นผลพลอยได้ ไม่ใช่เหตุผล
+</p>
+
+<h2>7. คำถามห้าข้อ เมื่อเจอ candidate แล้ว</h2>
+
+<table class="plain">
+  <thead><tr><th>ถาม</th><th>ทำไมสำคัญ</th></tr></thead>
+  <tbody>
+    <tr><td>1. ตรงกับข้อมูลหนึ่งชิ้น หรือรับผิดชอบเรื่องเดียวไหม</td><td>เกณฑ์ของ React · แถว การ์ด รายการ มีตัวตนก่อนใครจะ reuse</td></tr>
+    <tr><td>2. ถือ state หรือ logic ไหม</td><td><code>useState</code>, query, mutation, event handler — สิ่งที่ผิดได้ด้วยตัวเอง · JSX ล้วนที่ย้ายไฟล์ คือ JSX เดิมในที่ที่เปิดยากขึ้น</td></tr>
+    <tr><td>3. test จะเล็งที่มันตรงๆ ไหม</td><td>วัดที่จำนวนกิ่ง ไม่ใช่ขนาด · route guard สิบบรรทัดที่มีสี่กิ่งคุ้มที่จะแยก หน้าเปล่าที่ไม่มีกิ่งไม่คุ้ม</td></tr>
+    <tr><td>4. มีไฟล์อื่น import มันแล้วหรือยัง</td><td>หนักมากสำหรับ abstraction · แทบไม่มีน้ำหนักสำหรับ extraction (ข้อ 3)</td></tr>
+    <tr><td>5. อ่านในที่เดิมยากจริงไหม</td><td>เป็นความรู้สึก — ต้องมีข้อ 1–4 ข้อใดข้อหนึ่งหนุนด้วย</td></tr>
+  </tbody>
+</table>
+
+<h3>ทางเลือกที่สาม — component ในไฟล์เดียวกัน ไม่ export</h3>
+<p>
+  dropdown สองตัวที่อยู่ติดกันในแผงเดียว ต้องเปลี่ยนความกว้างหรือข้อความ error พร้อมกันเสมอ
+  → ควรรวม · แต่ยังไม่มีที่อื่นใช้ → ไม่ต้องเป็นไฟล์ใหม่:
+</p>
+<pre><code>// FiltersBar.tsx
+function FilterSelect&lt;T extends string&gt;(props: FilterSelectProps&lt;T&gt;) { … }   // ไม่ export
+
+export function FiltersBar() {
+  return (&lt;&gt;
+    &lt;FilterSelect … /&gt;
+    &lt;FilterSelect … /&gt;
+  &lt;/&gt;);
+}</code></pre>
+<p>
+  ได้การรวมโค้ดซ้ำ โดยไม่ต้องเปิดไฟล์ที่สอง และไม่มีอะไรนอกไฟล์นี้มาพึ่ง props ที่เดาจากสองที่ใช้ ·
+  ถ้าที่ใช้ที่สามมาถึง ค่อยย้ายไปไฟล์ของตัวเอง พร้อมหลักฐานจากสามที่ว่า props ควรเป็นยังไง
+</p>
+
+<h2>8. เหตุผลที่ฟังดูดี แต่ไม่ใช่เหตุผล</h2>
+
+<ul>
+  <li>
+    <strong>"linter บอกว่า function ยาวเกิน"</strong> — linter รายงาน ไม่ได้สั่ง · กฎอย่าง
+    <code>max-lines-per-function</code> นับ markup และบางตัวนับ comment ด้วย ฟอร์มสามช่อง
+    ก็เกิน 100 บรรทัดได้ · เช็คก่อนว่าเครื่องมือวัดอะไร ก่อนจะปรับโครงโค้ดให้มันพอใจ
+  </li>
+  <li>
+    <strong>"มันลดโค้ดซ้ำ"</strong> — โค้ดซ้ำคุ้มที่จะรวมเฉพาะเมื่อมัน<em>ต้องเปลี่ยนไปพร้อมกัน</em>
+    · markup ห้าบรรทัดต่อช่องที่แต่ละก้อนอ่านรู้เรื่องในตัวเอง ถูกกว่าของใหม่ที่คนอ่านต้องไปเรียนก่อน
+  </li>
+  <li><strong>"เผื่อ reuse ทีหลัง"</strong> — ส่วนใหญ่ไม่ได้ reuse และ props ที่เดาไว้มักผิด</li>
+  <li><strong>"มันคือ best practice"</strong> — ไม่มีแนวปฏิบัติที่ตีพิมพ์ไหนระบุจำนวนบรรทัด · default ที่ดีกว่าคือรูปร่างที่ doc ของ library เขียนไว้</li>
+  <li>
+    <strong>"ซอยให้ย่อยที่สุด"</strong> — ตามคำนี้จนสุดจะได้
+    <code>function EmailCell({ email }) { return &lt;TableCell&gt;{email}&lt;/TableCell&gt;; }</code>
+    ซึ่งไม่มี state ไม่มีกิ่ง ไม่มีอะไรให้ test เล็ง · email เป็นคอลัมน์ของ user ไม่ใช่ข้อมูลหนึ่งชิ้น
+    — เส้นแบ่งอยู่ที่ข้อมูลมีอะไร ไม่ได้อยู่ที่เราซอยได้เล็กแค่ไหน
+  </li>
+</ul>
+
+<h2>9. แยกโฟลเดอร์ — เอากฎ ไม่ใช่เอาโฟลเดอร์เปล่า</h2>
+<p>
+  convention ของโครงสร้างโฟลเดอร์ (เช่น <code>features/&lt;domain&gt;/</code>) มีสองส่วน ·
+  <strong>กฎทิศทางการ import</strong> — layer ไหน import layer ไหนได้ — แก้ทีหลังแพง เพราะต้องไล่
+  ทุกไฟล์ที่ข้ามเส้นไปแล้ว จึงควรรับตั้งแต่วันแรกและทำเป็น lint rule · <strong>ชื่อโฟลเดอร์</strong>
+  ย้ายทีหลังถูก (<code>git mv</code> แล้วแก้ import ที่ TypeScript ชี้) จึงไม่ต้องสร้างโฟลเดอร์ว่างไว้ล่วงหน้า
+</p>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>แยกเมื่อ component รับผิดชอบเกินหนึ่งเรื่อง หรือเมื่อมันตรงกับข้อมูล
+    หนึ่งชิ้น — ทั้งครึ่ง record และครึ่งคอลเลกชัน — ไม่ใช่เมื่อมันยาว</strong> ·
+    <strong>ของที่ prop มีอยู่เพราะที่ใช้สองที่ต้องการต่างกันคือ abstraction และต้องรอไฟล์ที่สองที่
+    import มันจริงก่อน เพราะ props ของมันเดามา</strong> ·
+    <strong>ถ้าการแยกทิ้งข้อตกลงระหว่างสองชิ้นไว้ ให้รวมไว้ไฟล์เดียวและเขียน test ยืนยันข้อตกลงนั้น</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

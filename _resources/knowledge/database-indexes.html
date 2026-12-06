@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Database index — คืออะไร และคุ้มเมื่อไหร่</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Database index — คืออะไร และคุ้มเมื่อไหร่</h1>
+<p class="lede">
+  index ทำให้ query เร็วเพราะ database รู้ตำแหน่งของแถวก่อนจะแตะแถวแรก — ไม่ใช่เพราะ "เจอแล้วหยุด" ·
+  ราคาที่จ่ายคือทุกการเขียนช้าลง · และ index คุ้มเฉพาะเมื่อเงื่อนไขตัดแถวออกได้เยอะ
+</p>
+
+<h2>1. ไม่มี index → database ต้องทำอะไร</h2>
+
+<pre><code>SELECT * FROM users WHERE email = 'ann@example.com';</code></pre>
+
+<p>
+  database ไม่รู้ว่าแถวนี้อยู่ตรงไหน จึงอ่านทุกแถวแล้วเทียบทีละแถว — เรียก
+  <strong>sequential scan</strong>:
+</p>
+<pre><code>แถว 1: bob@example.com     ไม่ตรง
+แถว 2: carl@example.com    ไม่ตรง
+แถว 3: ann@example.com     ตรง ← ยังหยุดไม่ได้ อาจมี ann@example.com อีกแถว
+…
+แถว 100,000                 เทียบครบแล้ว ค่อยตอบ</code></pre>
+<p>
+  3 แถวไม่รู้สึกอะไร · 100,000 แถว = เทียบ 100,000 ครั้ง ทุกครั้งที่มีคน login ·
+  scan หยุดก่อนครบได้แค่เมื่อมี <code>LIMIT</code>
+</p>
+
+<h2>2. index เก็บสองอย่างคู่กัน</h2>
+
+<p>index คือโครงสร้างข้อมูลอีกชุดที่ database สร้างและดูแลไว้ข้างตาราง:</p>
+
+<pre><code>ตาราง users                        index บน email
+(เรียงตามลำดับที่ insert)            (เรียง a → z)
+──────────────────────             ──────────────────────────────
+แถว 1  bob@example.com             ann@example.com    → แถว 3
+แถว 2  carl@example.com            bob@example.com    → แถว 1
+แถว 3  ann@example.com             carl@example.com   → แถว 2
+           ▲                              ▲                 ▲
+       ไม่ได้เรียง                 ① ค่าที่เรียงแล้ว    ② ตัวชี้ว่าอยู่แถวไหน</code></pre>
+
+<table class="plain">
+  <thead><tr><th>ขาด ① (มีตัวชี้ แต่ไม่เรียง)</th><th>ขาด ② (เรียง แต่ไม่มีตัวชี้)</th></tr></thead>
+  <tbody>
+    <tr><td>หาค่าใน index ก็ต้องไล่ทุกบรรทัดของ index อยู่ดี — ไม่ได้อะไรเลย</td><td>รู้ว่ามีค่านี้ แต่ไปเอาข้อมูลคอลัมน์อื่นของแถวนั้นไม่ได้</td></tr>
+  </tbody>
+</table>
+
+<p><strong>"เรียง" ทำให้ตัดครึ่งหาได้ · "ตัวชี้" ทำให้กระโดดไปที่แถวจริงได้</strong></p>
+
+<h2>3. ตัดครึ่ง — ทำไม 100,000 แถวใช้ราว 17 ก้าว</h2>
+
+<p>index บน email 8 ค่า หา <code>gold</code>:</p>
+<pre><code>[ apple  bee  cat  dog  egg  fig  gold  hat ]      8 ค่า
+
+ก้าว 1: ดูตรงกลาง = "egg"  ·  gold &gt; egg → ทิ้งครึ่งซ้ายทั้งหมด
+        [ fig  gold  hat ]                          เหลือ 3
+ก้าว 2: ดูตรงกลาง = "gold" → เจอ</code></pre>
+
+<p>แต่ละก้าวทิ้งของไปครึ่งหนึ่ง:</p>
+<pre><code>100,000 → 50,000 → 25,000 → 12,500 → 6,250 → 3,125 → 1,562 → 781 → 390
+        → 195 → 97 → 48 → 24 → 12 → 6 → 3 → 1                    = 17 ก้าว</code></pre>
+
+<table>
+  <thead><tr><th>จำนวนแถว</th><th>ก้าว (log₂)</th></tr></thead>
+  <tbody>
+    <tr><td>1,000</td><td>10</td></tr>
+    <tr><td>100,000</td><td>17</td></tr>
+    <tr><td>1,000,000</td><td>20</td></tr>
+    <tr><td>1,000,000,000</td><td>30</td></tr>
+  </tbody>
+</table>
+
+<p>
+  <strong>แถวเพิ่มล้านเท่า ก้าวเพิ่มจาก 10 เป็น 30</strong> — นี่คือเหตุผลที่ index มีอยู่ ·
+  ของจริง Postgres ใช้ <strong>B-tree</strong> ซึ่งแต่ละ node แบ่งได้หลายร้อยทาง ไม่ใช่สองทาง
+  ตัวเลขจริงจึงน้อยกว่านี้อีก แต่หลักการเดียวกัน: จำนวนก้าวโตช้ามากเมื่อเทียบกับจำนวนแถว
+</p>
+
+<h3>หาไม่เจอ ก็เร็วเท่ากัน</h3>
+<p>
+  <code>WHERE email = 'nobody@example.com'</code> → ตัดครึ่ง 17 ก้าวแล้วไปจบที่ตำแหน่งที่ค่านี้
+  <em>ควรจะอยู่</em> · ไม่มี → ตอบได้เลยว่าไม่มี เพราะ index เรียงอยู่ ถ้ามีจริงต้องอยู่ตรงนั้น
+</p>
+
+<h2>4. เร็วเพราะรู้ตำแหน่งก่อน ไม่ใช่เพราะเจอแล้วหยุด</h2>
+
+<p>ลองเอาคำอธิบาย <em>"index ช่วยเพราะเจอแล้วไม่ต้องดูที่เหลือ"</em> ไปทำนายสองเคสนี้:</p>
+
+<table class="plain">
+  <thead><tr><th>เคส</th><th>"เจอแล้วหยุด" ทำนายว่ามี index แล้ว</th><th>ที่เกิดจริง</th></tr></thead>
+  <tbody>
+    <tr><td>แถวที่ตรงอยู่แถวสุดท้าย (แถวที่ 100,000)</td><td>เจอที่ท้ายสุด ก็ต้องแตะ 100,000 แถวอยู่ดี</td><td>~17 ก้าว</td></tr>
+    <tr><td>ไม่มีแถวไหนตรงเลย</td><td>ไม่มีจุดให้หยุด ต้องแตะ 100,000 แถว</td><td>~17 ก้าว</td></tr>
+  </tbody>
+</table>
+
+<pre><code>ไม่มี index:  ไม่รู้ว่าอยู่ไหน  → เดินดูทุกแถว แล้วค่อยรู้
+มี index:     รู้ว่าอยู่ตรงนี้   → ไปตรงนั้นเลย · ถ้าไม่มี ก็รู้ว่าไม่มีโดยไม่ต้องเดิน</code></pre>
+
+<p>
+  ความต่างคือ <strong>"เดินแล้วหยุดเร็ว" กับ "ไม่ต้องเดิน"</strong> · การที่ scan ต้องเดินจนครบ
+  เป็นอาการของการไม่รู้ตำแหน่ง ไม่ใช่เหตุผลที่ index เร็ว · ถ้ายึดคำอธิบายผิด จะสรุปผิดต่อว่า
+  index ช่วยทุก query ที่มี <code>WHERE</code> — ซึ่งข้อ 6 แสดงว่าไม่จริง
+</p>
+
+<h2>5. ราคาที่จ่าย</h2>
+
+<table class="plain">
+  <thead><tr><th>ราคา</th><th>เพราะอะไร</th></tr></thead>
+  <tbody>
+    <tr><td>พื้นที่ disk</td><td>index เป็นข้อมูลอีกชุดจริงๆ</td></tr>
+    <tr><td>ทุก <code>INSERT</code> / <code>UPDATE</code> / <code>DELETE</code> ที่แตะคอลัมน์นั้นช้าลง</td><td>เขียนแถวแล้ว database ต้องแก้ index ด้วย ไม่งั้นตัวชี้ชี้ผิด</td></tr>
+  </tbody>
+</table>
+<p><strong>index แลกความเร็วตอนอ่านแบบกรอง ด้วยความเร็วตอนเขียน</strong></p>
+
+<h2>6. คุ้มเมื่อเงื่อนไขตัดแถวออกได้เยอะ</h2>
+
+<pre><code>ตาราง users 100,000 แถว · มี 20 แถวที่ deleted_at ไม่ใช่ NULL
+
+WHERE deleted_at IS NOT NULL  → ตรง 20 แถว       index ช่วยมาก
+WHERE deleted_at IS NULL      → ตรง 99,980 แถว   index ไม่ช่วย</code></pre>
+
+<p>
+  กรณีล่าง database ต้องอ่านเกือบทุกแถวอยู่ดี การอ่านทั้งตารางตรงๆ ถูกกว่าการวิ่งผ่าน index
+  แล้วกระโดดไปทีละแถว 99,980 ครั้ง · query planner รู้เรื่องนี้ และจะ<strong>เลือกไม่ใช้ index เอง</strong>
+</p>
+<p>
+  คอลัมน์ที่มีไม่กี่ค่าและค่าเดียวครองเกือบทั้งตาราง — <code>status</code> ที่ 95% เป็น
+  <code>open</code>, boolean <code>is_active</code> — มักได้ประโยชน์จาก index น้อยมาก ·
+  คอลัมน์ที่ค่าแทบไม่ซ้ำกัน เช่น email คือที่ที่ index คุ้มที่สุด
+</p>
+
+<div class="box warn">
+  <p><span class="key">"query นี้มี WHERE" ไม่เท่ากับ "คอลัมน์นี้ควรมี index"</span></p>
+</div>
+
+<h2>7. ตัดสินใจกับตารางจริง — ตัวอย่าง soft delete</h2>
+
+<p>ตาราง <code>users</code> มีคอลัมน์ <code>deleted_at</code> (NULL = ยังไม่ถูกลบ) และมี query สี่ตัวที่แตะคอลัมน์นี้:</p>
+
+<table class="plain">
+  <thead><tr><th>query</th><th>ใช้ <code>deleted_at</code> เพื่อ<em>หา</em>แถวไหม</th></tr></thead>
+  <tbody>
+    <tr><td><code>SELECT … FROM users ORDER BY created_at</code> — หน้ารายชื่อที่แสดงคนที่ถูกลบแบบจางๆ ด้วย</td><td>ไม่ — ไม่มี WHERE เลย อ่านทุกแถวโดยตั้งใจ</td></tr>
+    <tr><td><code>UPDATE users SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL</code></td><td>ไม่ — หาด้วย <code>id</code> (primary key มี index อยู่แล้ว) ได้แถวเดียว แล้วเช็ค <code>deleted_at</code> บนแถวนั้น</td></tr>
+    <tr><td><code>UPDATE users SET name = $2 WHERE id = $1 AND deleted_at IS NULL</code></td><td>ไม่ — เหมือนข้างบน</td></tr>
+    <tr><td><code>SELECT … FROM users WHERE email = $1</code> แล้วอ่าน <code>deleted_at</code></td><td>ไม่ — หาด้วย index บน email</td></tr>
+  </tbody>
+</table>
+
+<p>
+  ทุก query ไปถึงแถวด้วย <code>id</code> หรือ <code>email</code> ซึ่งมี index อยู่แล้ว ·
+  index บน <code>deleted_at</code> จะทำให้ทุก delete ช้าลง <strong>โดยไม่มี query ไหนได้ประโยชน์</strong>
+  และถ้าวันหนึ่งมีคนกรอง <code>WHERE deleted_at IS NULL</code> ก็ยังเป็นเคสล่างของข้อ 6
+</p>
+
+<p>ถ้าวันหนึ่งอยากให้หน้ารายชื่อซ่อนคนที่ถูกลบ ลำดับที่ถูกคือ:</p>
+<pre><code>① แก้ query ให้กรอง           ← ตัวที่เปลี่ยนผลลัพธ์
+② วัดว่าช้าจริงไหม (EXPLAIN ANALYZE)
+③ ถ้าช้า ค่อยเพิ่ม index       ← ตัวที่ทำให้เร็ว</code></pre>
+<p>
+  <strong>index ไม่ได้ทำให้แถวไหนถูกกรองออก</strong> — <code>WHERE</code> เป็นตัวเปลี่ยนผลลัพธ์
+  index แค่เปลี่ยนความเร็ว · ข้ามข้อ ② แล้วมีสิทธิ์ได้ index ที่ไม่มี query ไหนใช้
+</p>
+
+<h2>8. index ที่ได้มาฟรี</h2>
+
+<table>
+  <thead><tr><th>ประกาศอะไร</th><th>ได้ index ไหม</th></tr></thead>
+  <tbody>
+    <tr><td>PRIMARY KEY</td><td>ได้ — database สร้างให้อัตโนมัติ · query <code>WHERE id = …</code> เร็วอยู่แล้ว</td></tr>
+    <tr><td>UNIQUE</td><td>ได้ — database บังคับว่าห้ามซ้ำได้เพราะใช้ index เช็คทุกครั้งที่เขียน</td></tr>
+    <tr><td>FOREIGN KEY</td><td><strong>Postgres ไม่สร้างให้</strong> — คอลัมน์อย่าง <code>post_id</code> ใน <code>comments</code> ที่ถูกใช้หาแถวบ่อย ต้องสร้าง index เอง</td></tr>
+  </tbody>
+</table>
+
+<p>ใน Prisma สามบรรทัดนี้คือ index ทั้งหมด:</p>
+<pre><code>id      String @id                // primary key
+@@unique([email])                 // unique = index
+@@index([postId, createdAt])      // index ธรรมดา หลายคอลัมน์</code></pre>
+
+<h2>9. สามความเข้าใจผิดที่เจอบ่อย</h2>
+
+<table class="plain">
+  <thead><tr><th>ที่คิด</th><th>ที่เป็น</th></tr></thead>
+  <tbody>
+    <tr><td>"เร็วเพราะเจอแล้วหยุด"</td><td>เร็วเพราะรู้ตำแหน่งก่อนแตะแถวแรก (ข้อ 4)</td></tr>
+    <tr><td>"เก็บแค่ค่าที่เรียงแล้วก็พอ"</td><td>ต้องมีตัวชี้ไปยังแถวคู่กัน (ข้อ 2)</td></tr>
+    <tr><td>"index เป็นตารางอีกตาราง"</td><td><code>SELECT</code> จาก index ตรงๆ ไม่ได้ · มันเป็นโครงสร้างที่ database ดูแลเองและใช้เมื่อ planner เลือก</td></tr>
+  </tbody>
+</table>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>index คือค่าที่เรียงแล้วคู่กับตัวชี้ไปยังแถว จึงหาได้ในราว log₂(n)
+    ก้าวโดยไม่ต้องเดินผ่านแถวไหน</strong> ·
+    <strong>ทุกการเขียนที่แตะคอลัมน์นั้นต้องแก้ index ด้วย index จึงแลกความเร็วตอนอ่านกับความเร็วตอนเขียน</strong> ·
+    <strong>index คุ้มเมื่อ query ใช้คอลัมน์นั้นหาแถว และเงื่อนไขตัดแถวออกได้เยอะ — วัดก่อนเพิ่ม</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

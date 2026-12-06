@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ปิด sign-up, เพิ่ม role และ seed admin คนแรก</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>ปิด sign-up, เพิ่ม role และ seed admin คนแรก</h1>
+<p class="lede">
+  สามขั้นที่เปลี่ยนแอปที่ใครก็สมัครได้ ให้เป็นระบบภายในที่บัญชีถูกสร้างโดย admin เท่านั้น ·
+  ตัวอย่างใช้ Better Auth + Prisma
+</p>
+<nav class="see">อ่านก่อน: <a href="better-auth-setup.html">Better Auth setup</a></nav>
+
+<h2>1. ปิดการสมัครเอง</h2>
+
+<pre><code>emailAndPassword: { enabled: true, disableSignUp: true },</code></pre>
+<ul>
+  <li><code>POST /api/auth/sign-up/email</code> ตอบ <code>400</code> พร้อม code <code>EMAIL_PASSWORD_SIGN_UP_DISABLED</code></li>
+  <li><strong>sign-in ยังเปิด</strong> — <code>enabled</code> กับ <code>disableSignUp</code> เป็นสวิตช์สองตัวแยกกัน</li>
+  <li>ผลที่ตามมา: ต้องมีทางอื่นสร้างบัญชีแรก (ข้อ 3) และทางที่ admin สร้างบัญชีให้คนอื่น</li>
+</ul>
+
+<h2>2. เพิ่ม role — ต้องประกาศสองที่</h2>
+
+<h3>ที่ database</h3>
+<pre><code>enum Role {
+  member
+  admin
+}
+
+model User {
+  // …
+  role Role @default(member)
+}</code></pre>
+<p>
+  Prisma enum สร้าง enum type จริงใน Postgres → database ปฏิเสธค่าที่ไม่ใช่
+  <code>member</code> / <code>admin</code> เอง · <code>@default(member)</code> ทำให้
+  user ใหม่ได้ role ต่ำสุดถ้าไม่มีใครกำหนด
+</p>
+
+<h3>ที่ Better Auth</h3>
+<pre><code>export const auth = betterAuth({
+  // …
+  user: {
+    additionalFields: {
+      role: { type: ["member", "admin"], required: false, defaultValue: "member", input: false },
+    },
+  },
+});</code></pre>
+
+<p>บรรทัดนี้ทำสามอย่าง:</p>
+<ol>
+  <li>ตรวจว่าค่าเป็น <code>member</code> หรือ <code>admin</code></li>
+  <li><strong>ใส่ <code>role</code> ลงใน <code>user</code> ที่ <code>getSession</code> คืน</strong> — middleware ฝั่ง server และ <code>useSession</code> ฝั่ง client จึงอ่าน role ได้</li>
+  <li><code>input: false</code> — ข้อถัดไป</li>
+</ol>
+
+<div class="box">
+  <p>
+    <span class="key">ทำไมต้องสองที่:</span> Better Auth ไม่ได้อ่าน <code>schema.prisma</code>
+    มันรู้จัก field ของ user แค่ชุด default ของมันเอง · ประกาศแค่ที่ database → คอลัมน์มีอยู่
+    ค่าถูกเก็บครบ <strong>แต่ <code>session.user.role</code> เป็น <code>undefined</code></strong>
+    เพราะ Better Auth ไม่หยิบ field ที่มันไม่รู้จักใส่ object ที่คืนให้
+  </p>
+</div>
+
+<h3><code>input: false</code> กัน privilege escalation</h3>
+<p>
+  default ของ <code>input</code> คือ <code>true</code> แปลว่า Better Auth รับค่า field นี้
+  จาก body ของ request ได้ · ถ้าไม่ตั้ง:
+</p>
+<pre><code>POST /api/auth/sign-up/email
+{ "name": "Eve", "email": "eve@example.com", "password": "…", "role": "admin" }
+→ Eve สมัครเป็น admin ได้เลย</code></pre>
+<p>
+  การที่ผู้ใช้ยกสิทธิ์ตัวเองขึ้นแบบนี้เรียกว่า <strong>privilege escalation</strong> ·
+  <code>input: false</code> ทำให้ Better Auth ทิ้งค่า <code>role</code> ที่มากับ request เสมอ
+</p>
+
+<h3>ระวังสองชื่อที่เหมือนกัน</h3>
+<table class="plain">
+  <thead><tr><th></th><th><code>user: {...}</code> ใน config</th><th><code>user</code> ที่ <code>getSession</code> คืน</th></tr></thead>
+  <tbody>
+    <tr><td>เป็นอะไร</td><td>คำอธิบายว่า user มี field อะไร</td><td>ข้อมูลของคนที่ login อยู่ตอนนี้</td></tr>
+    <tr><td>มีเมื่อไหร่</td><td>ตอนเขียนโค้ด</td><td>ตอน request เข้ามา</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Seed admin คนแรก</h2>
+
+<p>sign-up ปิดอยู่ บัญชีแรกจึงต้องสร้างด้วย script ที่เขียนลง database ตรง:</p>
+
+<pre><code>const email = process.env.ADMIN_EMAIL;
+const password = process.env.ADMIN_PASSWORD;
+if (!email || !password) throw new Error("ADMIN_EMAIL and ADMIN_PASSWORD must be set");
+
+const existing = await prisma.user.findUnique({ where: { email } });
+if (existing) {
+  console.log("admin already exists, skipping");
+  process.exit(0);
+}
+
+const ctx = await auth.$context;
+const hashedPassword = await ctx.password.hash(password);
+
+const userId = crypto.randomUUID();
+await prisma.$transaction([
+  prisma.user.create({ data: { id: userId, name: "Admin", email, emailVerified: true, role: "admin" } }),
+  prisma.account.create({
+    data: { id: crypto.randomUUID(), userId, accountId: userId, providerId: "credential", password: hashedPassword },
+  }),
+]);</code></pre>
+
+<table class="plain">
+  <thead><tr><th>จุด</th><th>ทำไม</th></tr></thead>
+  <tbody>
+    <tr><td>อ่าน email/password จาก env</td><td>commit script ได้โดยไม่มี credential ติดไปใน git</td></tr>
+    <tr><td>เช็ค email ซ้ำแล้วข้าม</td><td>รันซ้ำกี่รอบก็ได้ผลเท่ากับรันครั้งเดียว (idempotent)</td></tr>
+    <tr><td><code>ctx.password.hash</code></td><td>ใช้ hasher ตัวเดียวกับที่ Better Auth ใช้ verify ตอน sign-in · hash ด้วยตัวอื่นแล้ว sign-in จะเทียบไม่ผ่าน</td></tr>
+    <tr><td>เขียน <code>user</code> <strong>และ</strong> <code>account</code></td><td>password hash อยู่ที่ <code>account</code> · สร้างแค่ <code>user</code> แล้ว sign-in ไม่ได้เพราะไม่มี hash ให้เทียบ</td></tr>
+    <tr><td><code>providerId: "credential"</code></td><td>ค่าที่ Better Auth ใช้หา account แบบ email/password ตอน sign-in · สะกดผิดแล้วบัญชีถูกสร้างสำเร็จแต่ login ไม่ได้ตลอดไป</td></tr>
+    <tr><td>อยู่ใน transaction</td><td>ถ้า <code>account</code> สร้างไม่สำเร็จ <code>user</code> ก็ไม่ค้างอยู่ครึ่งเดียว</td></tr>
+    <tr><td>ไม่ใช้ <code>auth.api.signUpEmail</code></td><td>sign-up ถูกปิดแล้ว function นี้จะโดนปฏิเสธเหมือน request ปกติ</td></tr>
+  </tbody>
+</table>
+
+<div class="box warn">
+  <p>
+    <span class="key">ถ้ามี endpoint ให้ admin สร้าง user ด้วย ให้ endpoint กับ seed เรียก function เดียวกัน</span>
+    — สองที่เขียน <code>providerId</code> หรือเลือก hasher ไม่ตรงกันเมื่อไหร่ ได้บัญชีที่สร้างสำเร็จ
+    แต่ login ไม่ได้ และไม่มี error ตอนสร้างให้เห็น
+  </p>
+</div>
+
+<h2>4. กับดักสองข้อ</h2>
+
+<ul>
+  <li>
+    <strong>CLI ของ Better Auth เขียน <code>role</code> ทับเป็น <code>String</code></strong> —
+    <code>generate</code> อ่าน <code>additionalFields</code> แล้วเขียน model ใหม่ enum ที่เขียน
+    มือไว้จะหายไป · หลังเพิ่ม field เองแล้ว ดูแลส่วนนั้นของ schema ด้วยมือ หรือ diff ทุกครั้งหลังรัน CLI
+  </li>
+  <li>
+    <strong>แก้ <code>schema.prisma</code> แล้วต้องรันสองคำสั่ง</strong> —
+    <code>prisma migrate dev</code> เปลี่ยนตารางใน database · <code>prisma generate</code>
+    สร้าง TypeScript client ใหม่ · ถ้า migrate แล้ว client ไม่ถูก generate ตาม จะเจอ
+    <code>Unknown argument `role`</code> ตอนรัน ทั้งที่คอลัมน์มีอยู่ใน database แล้ว →
+    รัน <code>npx prisma generate</code>
+  </li>
+</ul>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>field ที่เพิ่มเองต้องประกาศทั้งใน schema และใน
+    <code>additionalFields</code> ไม่งั้นค่าอยู่ใน database แต่ไม่อยู่ใน session</strong> ·
+    <strong>field ที่ผู้ใช้ห้ามตั้งเอง เช่น role ต้องมี <code>input: false</code> เพราะ default คือรับจาก request</strong> ·
+    <strong>บัญชี email/password คือ user + account คู่กัน hash ด้วย hasher ของ library เอง</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

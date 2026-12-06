@@ -94,7 +94,7 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `createUserSchema` from `core/schemas/users.ts`, the same file the API route and the
   seed script parse with, so there is nothing left to drift. Background, including
   `register` vs `Controller` and how `FieldError` decides what to render:
-  `_resources/knowledge/forms-react-hook-form-and-field.md`.
+  `_resources/knowledge/forms-react-hook-form-and-field.html`.
 - **Always pass `defaultValues` to `useForm`.** react-hook-form recommends it for the
   form as a whole, and these inputs are uncontrolled so they would read `""` off the DOM
   without it — but `isDirty`, `watch` and `reset` all compare against that object, so a
@@ -290,8 +290,8 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   `signal` React Query passes the query function straight to axios — React Query aborts
   it on unmount, which is why dev shows the first request as cancelled (StrictMode runs
   effects twice). `queryKey` is the cache's identity, not a label: name the same key to
-  invalidate after a mutation. Background: `_resources/knowledge/axios.md` and
-  `tanstack-query.md`.
+  invalidate after a mutation. Background: `_resources/knowledge/axios.html` and
+  `tanstack-query.html`.
 - **Writes: `useMutation`, and invalidate the key the list reads.** The call lives in a
   named hook, one per endpoint, in `features/<domain>/api/` — `useCreateUser` in
   `api/create-user.ts`, `useUpdateUser` in `api/update-user.ts`, `useUsers` in

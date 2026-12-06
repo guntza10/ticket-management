@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Express — middleware และ routing</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Express — middleware และ routing</h1>
+<p class="lede">
+  Express คือรายการ function ที่เรียงลำดับ · <code>use</code> / <code>all</code> /
+  <code>get</code> ต่างกันแค่เงื่อนไขว่า request ไหนเข้ารายการนั้น · ลำดับมีผลจริง ·
+  และ Express 5 เปลี่ยนวิธีจัดการ error ใน async handler
+</p>
+<nav class="see">เกี่ยวข้อง: <a href="better-auth-setup.html">Better Auth setup</a> · <a href="authentication-and-authorization.html">401 vs 403</a> · <a href="cors-and-same-origin-policy.html">CORS</a></nav>
+
+<h2>1. Express คือรายการที่เรียงลำดับ</h2>
+
+<p>
+  ทุกบรรทัด <code>app.use(…)</code> / <code>app.all(…)</code> / <code>app.get(…)</code> คือการ
+  <strong>ต่อท้ายรายการหนึ่งรายการ</strong> · request ที่เข้ามาเดินจากบนลงล่าง แต่ละรายการถามสองข้อ:
+</p>
+<ol>
+  <li><strong>method</strong> ตรงไหม (GET, POST, …)</li>
+  <li><strong>path</strong> ตรงไหม</li>
+</ol>
+<pre><code>request เข้ามา
+  ↓
+รายการ 1 — ตรงไหม? ─ ไม่ ─┐
+  ↓ ตรง → ทำงาน → next()   │
+รายการ 2 ←────────────────┘
+  ↓
+… จนกว่ามีรายการไหนตอบ response (จบ) หรือหมดรายการ (Express ตอบ 404)</code></pre>
+
+<h2>2. <code>use</code> / <code>all</code> / <code>get</code> ต่างกันที่เงื่อนไข</h2>
+
+<table>
+  <thead><tr><th>วิธี</th><th>method</th><th>path</th></tr></thead>
+  <tbody>
+    <tr><td>app.use(path?, fn)</td><td>ทุก method</td><td><strong>ขึ้นต้นด้วย</strong> path · ไม่ใส่ path = ทุก request</td></tr>
+    <tr><td>app.all(path, fn)</td><td>ทุก method</td><td>ต้องตรงทั้งเส้น</td></tr>
+    <tr><td>app.get(path, fn)</td><td>GET เท่านั้น</td><td>ต้องตรงทั้งเส้น</td></tr>
+  </tbody>
+</table>
+
+<h3>ทดลอง: mount สองแบบพร้อมกันแล้วยิง</h3>
+<pre><code>app.use("/shop", fn);           // A
+app.all("/shop/*splat", fn);    // B</code></pre>
+
+<table>
+  <thead><tr><th>ยิง</th><th>A: use</th><th>B: all</th></tr></thead>
+  <tbody>
+    <tr><td>GET /shop</td><td>เข้า</td><td>ไม่เข้า — <code>/*splat</code> ต้องมี <code>/</code> แล้วตามด้วยอะไรสักอย่าง</td></tr>
+    <tr><td>GET /shop/items/42</td><td>เข้า</td><td>เข้า</td></tr>
+    <tr><td>POST /shop/items</td><td>เข้า</td><td>เข้า</td></tr>
+    <tr><td>GET /shopping</td><td>ไม่เข้า</td><td>ไม่เข้า</td></tr>
+  </tbody>
+</table>
+<p>
+  <code>/shopping</code> ไม่เข้า <code>use("/shop")</code> เพราะ <code>use</code> ตัดที่
+  <code>/</code> ไม่ได้ตัดที่ตัวอักษร — ไม่งั้น <code>use("/api")</code> จะจับ <code>/apifoo</code> ด้วย
+</p>
+<p class="cap"><code>*splat</code> คือ wildcard แบบมีชื่อของ Express 5 · Express 4 เขียน <code>*</code> เฉยๆ ได้</p>
+
+<h3>งานที่ต้องครอบทุก request มีแต่ <code>use</code> ที่ทำได้</h3>
+<pre><code>app.use(fn);   // ใช้ได้ — path เป็น optional ไม่ใส่ = ทุก request
+app.all(fn);   // พัง — Express เอา fn ไปตีความเป็น path</code></pre>
+<p>
+  และ <code>app.all("/*splat", fn)</code> ก็ไม่เท่ากับ <code>app.use(fn)</code> เพราะ
+  <code>GET /</code> ไม่เข้า pattern นี้ · <code>cors()</code>, <code>express.json()</code>,
+  logger จึงใช้ <code>app.use</code> เสมอ
+</p>
+
+<h3>handler เห็น <code>req</code> ต่างกัน</h3>
+<pre><code>GET /shop/items/42
+
+use("/shop")         → req.url = "/items/42"        req.baseUrl = "/shop"
+all("/shop/*splat")  → req.url = "/shop/items/42"   req.baseUrl = ""    req.params.splat = ["items", "42"]</code></pre>
+<p>
+  <strong><code>use</code> ตัด prefix ออกจาก <code>req.url</code></strong> แล้วเก็บไว้ที่
+  <code>req.baseUrl</code> · <code>req.originalUrl</code> เก็บ URL เต็มไว้เสมอไม่ว่าแบบไหน
+  (log ด้วยตัวนี้)
+</p>
+
+<h2>3. middleware กับ handler เป็น function ชนิดเดียวกัน</h2>
+
+<p>ทั้งคู่หน้าตา <code>(req, res, next)</code> · ต่างกันแค่ว่าข้างในทำอะไร:</p>
+<table class="plain">
+  <thead><tr><th>ข้างใน function ทำ</th><th>เรียกว่า</th></tr></thead>
+  <tbody>
+    <tr><td>เรียก <code>next()</code> — ส่งต่อให้รายการถัดไป</td><td>middleware</td></tr>
+    <tr><td>เรียก <code>res.json(…)</code> — ตอบแล้วจบ</td><td>handler</td></tr>
+  </tbody>
+</table>
+<p>
+  guard อย่าง <code>requireAuth</code> ทำทั้งสองอย่างแล้วแต่ผล: ผ่านก็ <code>next()</code>
+  ไม่ผ่านก็ตอบ 401 แล้วจบ
+</p>
+
+<div class="box warn">
+  <p>
+    <span class="key">วิธี register ไม่ได้กำหนดพฤติกรรม</span> — "<code>use</code> = ส่งต่อ ·
+    <code>all</code> = ตอบ" ไม่จริง · ทั้งคู่แค่ต่อ function ท้ายรายการ ต่างกันที่เงื่อนไข path ·
+    <code>use</code> ที่ตอบ response ก็มี และทำงานปกติ · ที่ <code>use</code> มักเป็นงานแวะแล้ว
+    ปล่อยผ่าน เป็นเพราะงานที่ต้องครอบหลาย path มักเป็นงานแบบนั้น
+  </p>
+</div>
+
+<h3>function ที่สร้าง middleware</h3>
+<pre><code>app.use(cors({ origin: "…" }));       // cors(...) คืน middleware ออกมา — จึงมีวงเล็บ
+app.use(express.json());              // เหมือนกัน
+app.get("/me", requireAuth, handler); // requireAuth เป็น middleware อยู่แล้ว — ไม่มีวงเล็บ</code></pre>
+
+<h2>4. ใส่ได้หลายตัว และขอบเขตต่างกัน</h2>
+
+<pre><code>app.get(path, fn1, fn2, handler);     // วิ่งซ้าย → ขวา</code></pre>
+
+<pre><code>app.get("/api/users", requireAuth, requireAdmin, listUsers);
+// guard คุ้มเฉพาะ GET /api/users
+
+app.use("/api/users", requireAuth, requireAdmin);
+// guard คุ้มทุก method ทุก path ใต้ /api/users ที่ประกาศหลังบรรทัดนี้</code></pre>
+
+<table class="plain">
+  <thead><tr><th></th><th>ข้อดี</th><th>ข้อเสีย</th></tr></thead>
+  <tbody>
+    <tr><td>ผูกกับ route</td><td>เห็น guard ติดกับ route ในบรรทัดเดียว</td><td>เขียนซ้ำทุก endpoint · endpoint ใหม่ที่ลืมใส่ guard ไม่มีอะไรเตือน</td></tr>
+    <tr><td>ผูกกับโซน</td><td>ประกาศครั้งเดียว endpoint ใหม่ถูกคุ้มเอง</td><td>ต้องเลื่อนขึ้นไปดูถึงรู้ว่ามี guard · ยกเว้น route เดียวทำได้ยาก</td></tr>
+  </tbody>
+</table>
+<p>
+  ถ้าทุก route ในกลุ่มต้องการ guard เดียวกัน ผูกกับโซนกันความผิดพลาดที่เกิดบ่อยกว่า
+  — เพิ่ม route ใหม่แล้วลืมใส่ guard
+</p>
+
+<h2>5. <code>Router</code> — app ย่อยที่ไม่รู้ว่าตัวเองถูกแขวนที่ไหน</h2>
+
+<pre><code>// users.routes.ts
+const router = Router();
+router.use(requireAuth, requireAdmin);   // guard ของทั้งไฟล์
+router.get("/", listUsers);
+router.post("/", createUser);
+router.delete("/:id", deleteUser);
+export default router;
+
+// server.ts
+app.use("/api/users", usersRouter);      // ← ตรงนี้คือที่ที่มันถูกแขวน</code></pre>
+
+<pre><code>URL จริง = prefix ตอนแขวน + path ข้างใน router
+
+"/api/users" + "/"     → GET    /api/users
+"/api/users" + "/"     → POST   /api/users
+"/api/users" + "/:id"  → DELETE /api/users/:id</code></pre>
+
+<h3>แขวน Router ต้องใช้ <code>use</code> — <code>all</code> ใช้ไม่ได้</h3>
+<p>
+  router เทียบ path ของตัวเองกับ <strong><code>req.url</code> ณ ตอนนั้น</strong> ไม่ใช่กับ URL
+  ที่ client ยิงมา
+</p>
+<pre><code>use:  ยิง /a/users → use ตัด "/a/users" ออก → req.url = "/"
+      router ถาม "มีใครจด '/' ไว้ไหม" → router.get("/") ตรง → 200
+
+all:  ยิง /b/users → all ไม่ตัด → req.url = "/b/users"
+      router ถาม "มีใครจด '/b/users' ไว้ไหม" → ไม่มี → 404</code></pre>
+
+<table>
+  <thead><tr><th>ยิง</th><th>router เห็น req.url</th><th>ผล</th></tr></thead>
+  <tbody>
+    <tr><td>/a/users (แขวนด้วย use)</td><td>"/"</td><td>200</td></tr>
+    <tr><td>/a/users/deep (แขวนด้วย use)</td><td>"/deep"</td><td>200</td></tr>
+    <tr><td>/b/users (แขวนด้วย all)</td><td>"/b/users"</td><td>404</td></tr>
+    <tr><td>/b/users/deep (แขวนด้วย all)</td><td>ไม่เคยเข้า router — <code>all("/b/users")</code> ต้องตรงทั้งเส้น</td><td>404</td></tr>
+  </tbody>
+</table>
+
+<h3>ประโยชน์ของการตัด prefix</h3>
+<pre><code>app.use("/api/users",    usersRouter);   // → /api/users, /api/users/42
+app.use("/api/v2/users", usersRouter);   // → /api/v2/users, /api/v2/users/42</code></pre>
+<p>
+  ไฟล์ router ไม่ต้องแก้สักตัวอักษร เพราะมันไม่เคยรู้จัก prefix · router ซ้อน router ได้ไม่จำกัด
+  ชั้น แต่ละชั้นตัด prefix ของตัวเอง:
+</p>
+<pre><code>app.use("/api/posts", postsRouter);                 // → /api/posts
+postsRouter.use("/:id/comments", commentsRouter);   // → /api/posts/:id/comments</code></pre>
+<p class="cap">
+  router ชั้นในจะอ่าน <code>req.params.id</code> ของชั้นนอกได้ ต้องสร้างด้วย
+  <code>Router({ mergeParams: true })</code>
+</p>
+
+<div class="box warn">
+  <p>
+    <span class="key">router ไม่ได้แปลง body เอง</span> — <code>router.post</code> อ่าน
+    <code>req.body</code> ได้ก็ต่อเมื่อ <code>express.json()</code> ทำงานไปก่อนแล้ว ·
+    แขวน router ไว้เหนือ <code>app.use(express.json())</code> → <code>req.body</code> เป็น
+    <code>undefined</code> → ทุก POST ที่ validate body ตอบ 400 ส่วน GET ยังทำงานปกติ
+  </p>
+</div>
+
+<h2>6. ลำดับมีผลจริง — สองเคส</h2>
+
+<h3>เคส 1 — ใครอ่าน body ก่อนชนะ</h3>
+<pre><code>app.all("/api/auth/*splat", toNodeHandler(auth));   // library ที่อ่าน raw body เอง — ต้องมาก่อน
+app.use(express.json());                             // อ่าน body แล้วแปลงเป็น object — ต้องมาหลัง</code></pre>
+<p>
+  body เป็น stream ที่อ่านได้ครั้งเดียว · ถ้า <code>express.json()</code> อยู่บน มันอ่าน stream
+  หมดก่อน library ที่อยู่ล่างรอ body ที่ไม่มีวันมา → request ค้าง
+</p>
+
+<h3>เคส 2 — middleware ที่อ่าน ต้องมาหลังตัวที่วาง</h3>
+<pre><code>router.use(requireAuth, requireAdmin);</code></pre>
+<p>
+  <code>requireAuth</code> วาง session ไว้ที่ <code>res.locals.session</code> ·
+  <code>requireAdmin</code> อ่าน <code>res.locals.session.user.role</code> · สลับลำดับ →
+  <code>res.locals.session</code> เป็น <code>undefined</code> → อ่าน <code>.user</code> แล้ว
+  throw → <strong>500 กับทุกคน</strong> รวมถึง admin ที่ login ถูกต้อง เพราะปัญหาคือลำดับการรัน
+  ไม่ใช่สถานะ login
+</p>
+<p>
+  TypeScript ไม่จับให้: ถ้าประกาศ type ของ <code>res.locals.session</code> ว่ามีเสมอ (ข้อ 7)
+  compiler ก็เชื่อ · type คือการ<em>ประกาศ</em>ข้อตกลง ไม่ได้<em>บังคับ</em>ข้อตกลง และลำดับ
+  middleware อยู่นอกสิ่งที่ compiler มองเห็น
+</p>
+
+<h2>7. <code>res.locals</code> — ส่งค่าระหว่าง middleware</h2>
+
+<pre><code>// requireAuth
+res.locals.session = session;
+next();
+
+// middleware หรือ handler ตัวถัดไป
+const { user } = res.locals.session;</code></pre>
+<p>
+  <code>res.locals</code> คือ object ที่อยู่กับ request เดียว · ตัวหน้าวางไว้ ตัวหลังหยิบได้
+  พอ request จบก็หายไป
+</p>
+<p>
+  โดย default TypeScript ไม่รู้ว่าข้างในมีอะไร จึงยอมทุกอย่าง —
+  <code>res.locals.session.user.emial</code> (สะกดผิด) ก็ compile ผ่าน · แก้ด้วยการเติม
+  interface ที่ <code>@types/express</code> เว้นว่างไว้ให้เติม:
+</p>
+<pre><code>declare global {
+  namespace Express {
+    interface Locals {
+      session: AuthSession;
+    }
+  }
+}</code></pre>
+<p class="cap">ก้อนนี้ไม่ใช่โค้ดที่รัน — มีผลกับ TypeScript อย่างเดียว</p>
+
+<h2>8. กับดัก — ลืม <code>return</code> หน้า <code>res.status(…)</code></h2>
+
+<pre><code>function requireAdmin(req, res, next) {
+  if (res.locals.session.user.role !== "admin") {
+    res.status(403).json({ error: "forbidden" });   // ← ไม่มี return
+  }
+  next();
+}</code></pre>
+
+<p>
+  <code>res.status(403).json(…)</code> <strong>ส่ง response ออกไปทันทีที่บรรทัดนั้นรัน</strong>
+  · <code>return</code> ไม่ได้ทำหน้าที่ส่ง มันทำหน้าที่เดียวคือหยุด function ไม่ให้ไหลต่อ ·
+  ไม่มี <code>return</code>:
+</p>
+<ol>
+  <li>client ได้ 403 — ดูปกติทุกอย่าง</li>
+  <li>function ไหลลงไปเรียก <code>next()</code></li>
+  <li>handler ถัดไปทำงานจริง — query database, เขียน, ลบ</li>
+  <li>handler เรียก <code>res.json()</code> → server log ขึ้น <code>ERR_HTTP_HEADERS_SENT: Cannot set headers after they are sent</code></li>
+</ol>
+<p>
+  ถ้า handler นั้นคือ <code>DELETE /api/users/:id</code>: ผู้ใช้ที่ไม่ใช่ admin เห็น 403
+  <strong>แต่ user ถูกลบไปแล้ว</strong> · guard กลายเป็นของประดับ และฝั่ง client ไม่มีอะไรบอก
+</p>
+
+<h2>9. Error handling ใน Express 5</h2>
+
+<p>
+  <strong>Express 4:</strong> async handler ที่ throw → Express ไม่รู้ → request ค้างจน timeout
+  · ต้องเขียน <code>try/catch</code> ทุก route หรือลง package <code>express-async-errors</code>
+</p>
+<p>
+  <strong>Express 5:</strong> ถ้า handler หรือ middleware คืน promise ที่ reject Express
+  เรียก <code>next(error)</code> ให้เอง:
+</p>
+<pre><code>app.get("/users/:id", async (req, res) =&gt; {
+  const user = await db.user.findUniqueOrThrow({ where: { id: req.params.id } });
+  res.json(user);   // ถ้า await ข้างบน throw → Express ส่ง error ไปที่ error handler
+});</code></pre>
+
+<h3>ส่งต่อ ≠ จัดการ</h3>
+<p>
+  Express 5 ส่ง error ไปถูกที่ แต่ไม่ได้ตัดสินใจว่าจะตอบ client ว่าอะไร · ถ้าไม่มี error handler
+  ของเรา ตัว default ของ Express ตอบ <strong>stack trace</strong> กลับไปให้ client เมื่อ
+  <code>NODE_ENV</code> ไม่ใช่ <code>production</code> · จึงต้องเขียนเองหนึ่งตัว ไว้<strong>ท้ายสุด
+  หลังทุก route</strong>:
+</p>
+<pre><code>app.use((err: unknown, req: Request, res: Response, next: NextFunction) =&gt; {
+  if (res.headersSent) return next(err);     // ตอบไปบางส่วนแล้ว ให้ Express ปิด connection
+  console.error(`[${req.method} ${req.originalUrl}]`, err);
+  res.status(500).json({ error: "internal_error" });
+});</code></pre>
+
+<div class="box warn">
+  <p>
+    <span class="key">error handler ต้องมี 4 parameter เป๊ะๆ</span> — Express แยก error handler
+    ออกจาก middleware ธรรมดาด้วยการนับจำนวน parameter · เขียน <code>(err, req, res)</code> →
+    Express มองเป็น middleware ธรรมดา และ<strong>ไม่เคยเรียกมันตอนมี error</strong> · ถ้าไม่ได้ใช้
+    <code>next</code> ก็ตั้งชื่อ <code>_next</code> ไว้ ให้ยังนับเป็น 4
+  </p>
+</div>
+
+<p>
+  error ที่มาจาก middleware ของ Express เองบางตัวมี status ติดมา เช่น
+  <code>express.json()</code> เจอ body ที่ parse ไม่ได้ จะส่ง error ที่มี
+  <code>err.status = 400</code> · error handler ข้างบนตอบ 500 ทับทุกกรณี — ถ้าอยากให้
+  body พังได้ 400 ต้องอ่าน <code>err.status</code> ก่อน
+</p>
+
+<h3><code>try/catch</code> ยังจำเป็นเมื่อไหร่</h3>
+<p><strong>เมื่อ error นั้นควรเปลี่ยน status ที่ตอบ</strong> ไม่ใช่แค่กลายเป็น 500:</p>
+<pre><code>try {
+  await db.user.create({ data });
+} catch (err) {
+  if (isUniqueViolation(err)) return res.status(409).json({ error: "email_taken" });
+  throw err;   // error ที่ไม่รู้จัก ส่งต่อให้ error handler กลาง
+}</code></pre>
+<p>
+  <code>try/catch</code> เพื่อ "ทำให้เป็น 500" → ไม่ต้องเขียนแล้ว · <code>try/catch</code> เพื่อ
+  "แปลง error ที่รู้จักเป็น status ที่ถูก" → ยังต้องเขียน และ <code>throw err</code> ตัวที่ไม่รู้จักต่อเสมอ
+</p>
+
+<h2>10. เลือกยังไง</h2>
+
+<pre><code>งานนี้ต้องตอบที่ path เจาะจงไหม?
+│
+├── ไม่ — แค่แวะทำ (log, cors, parse body, ตรวจ session)
+│     └── app.use(...)                       ← ไม่ใส่ path = ทุก request
+│
+└── ใช่
+      ├── รู้ method → app.get / post / put / patch / delete   ← เกือบทุกกรณี
+      └── รับทุก method → app.all
+            (มอบทั้งโซนให้ library ที่มี endpoint ของตัวเองหลายตัว)</code></pre>
+
+<p>ตัวอย่าง server ครบชุด:</p>
+<pre><code>app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));   // ทุก request รวม OPTIONS
+app.all("/api/auth/*splat", toNodeHandler(auth));              // library ตอบเองทั้งโซน
+app.use(express.json());                                       // ใต้บรรทัดบน
+app.get("/health", (req, res) =&gt; res.json({ status: "ok" }));  // GET เท่านั้น ไม่มี guard
+app.use("/api/users", usersRouter);                            // guard อยู่ใน router
+app.use(errorHandler);                                         // ท้ายสุด · 4 parameter</code></pre>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>Express เดินรายการจากบนลงล่าง — <code>use</code> จับ prefix
+    และตัด prefix ออกจาก <code>req.url</code> · <code>all</code>/<code>get</code> ต้องตรงทั้งเส้น
+    และไม่ตัด จึงแขวน Router ได้ด้วย <code>use</code> เท่านั้น</strong> ·
+    <strong>middleware ตัวที่อ่านค่า ต้องอยู่หลังตัวที่วางค่า และ <code>res.json()</code> ส่งทันที
+    — <code>return</code> มีไว้หยุด function ไม่ให้ไหลไป <code>next()</code></strong> ·
+    <strong>Express 5 ส่ง async error ไปที่ error handler ให้เอง แต่ error handler ต้องเขียนเอง
+    ไว้ท้ายสุด และมี 4 parameter</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CORS และ Same-Origin Policy</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>CORS และ Same-Origin Policy — ใครบล็อก และบล็อกอะไร</h1>
+<p class="lede">
+  frontend กับ API ที่อยู่คนละ port ก็คือคนละ origin · browser เป็นตัวบล็อก ไม่ใช่ server ·
+  และสิ่งที่ถูกบล็อกคือการอ่าน response ไม่ใช่การส่ง request
+</p>
+<nav class="see">เกี่ยวข้อง: <a href="cookie-security.html">Cookie security</a> · <a href="axios.html">axios</a></nav>
+
+<h2>1. origin คืออะไร</h2>
+
+<p><strong>origin = scheme + host + port</strong> · ต่างกันส่วนเดียวก็คือคนละ origin</p>
+
+<table>
+  <thead><tr><th>URL</th><th>เทียบกับ http://localhost:5173</th></tr></thead>
+  <tbody>
+    <tr><td>http://localhost:5173/users</td><td>origin เดียวกัน (path ไม่นับ)</td></tr>
+    <tr><td>http://localhost:3000</td><td>คนละ origin — port ต่าง</td></tr>
+    <tr><td>https://localhost:5173</td><td>คนละ origin — scheme ต่าง</td></tr>
+    <tr><td>http://127.0.0.1:5173</td><td>คนละ origin — host ต่าง แม้จะเป็นเครื่องเดียวกัน</td></tr>
+  </tbody>
+</table>
+
+<p>
+  frontend ที่ dev server เปิดที่ <code>:5173</code> เรียก API ที่ <code>:3000</code> จึงเป็น
+  request ข้าม origin ตั้งแต่วันแรก ทั้งที่ทุกอย่างรันบนเครื่องเดียว
+</p>
+
+<h2>2. SOP ปิด · CORS เปิด</h2>
+
+<ul>
+  <li>
+    <strong>Same-Origin Policy (SOP)</strong> คือกฎที่ติดมากับ browser และเปิดใช้เสมอ:
+    JavaScript บนหน้าที่มาจาก origin A <strong>อ่าน response</strong> ที่มาจาก origin B ไม่ได้
+  </li>
+  <li>
+    <strong>CORS (Cross-Origin Resource <em>Sharing</em>)</strong> คือชุด header ที่ให้ server
+    B <strong>ประกาศ</strong>ว่ายอมให้ origin ไหนอ่าน response ของมัน
+  </li>
+</ul>
+
+<div class="box">
+  <p>
+    <span class="key">CORS เป็นกลไกเปิด ไม่ใช่กลไกปิด</span> — ถ้าไม่มี CORS เลย
+    request ข้าม origin จะอ่านผลไม่ได้สักอัน คำว่า <em>Sharing</em> ในชื่อบอกทิศทางนี้อยู่แล้ว
+  </p>
+</div>
+
+<h2>3. flow ของ request ข้าม origin</h2>
+
+<pre><code>1. JS บนหน้า :5173 เรียก fetch("http://localhost:3000/api/login")
+   → browser ใส่ header  Origin: http://localhost:5173  ให้เอง
+
+2. server ทำงานตามปกติ (ตรวจ password, เขียน session)
+   → ตอบ 200 พร้อม  Access-Control-Allow-Origin: http://localhost:5173
+
+3. response มาถึง browser
+
+4. browser เทียบ header นั้นกับ origin ของหน้าที่ JS รันอยู่
+   → ตรง → ส่ง response ให้ JS
+   → ไม่ตรง หรือไม่มี header → ทิ้ง response · fetch() reject ด้วย TypeError</code></pre>
+
+<ul>
+  <li>ถ้าขั้น 4 ไม่ผ่าน <strong>server ทำงานเสร็จไปแล้วที่ขั้น 2</strong> — response สมบูรณ์ทุกอย่าง ขาดแค่ header ตัวเดียว</li>
+  <li>JS ตั้งค่า header <code>Origin</code> เองไม่ได้ (browser กำหนดให้มันเป็น forbidden header) server จึงเชื่อค่านี้ได้ว่ามาจาก browser จริง</li>
+</ul>
+
+<h2>4. server ไม่ได้บล็อกอะไรเลย</h2>
+
+<table class="plain">
+  <thead><tr><th></th><th>ที่มักเข้าใจ</th><th>ที่เกิดจริง</th></tr></thead>
+  <tbody>
+    <tr><td>ใครบล็อก</td><td>server</td><td><strong>browser</strong></td></tr>
+    <tr><td>บล็อกอะไร</td><td>การส่ง request</td><td><strong>การอ่าน response</strong></td></tr>
+    <tr><td>server ทำงานไหม</td><td>ไม่</td><td><strong>ทำเสร็จแล้ว</strong></td></tr>
+  </tbody>
+</table>
+
+<p>
+  ผลที่ตามมา: ถ้า request เป็น "simple" <code>POST</code> (ไม่ต้อง preflight ดูข้อ 5) ไปที่
+  endpoint ที่ลบข้อมูล แถวใน database <strong>ถูกลบจริง</strong> แล้ว browser ค่อยไม่ให้ JS
+  อ่านผล · CORS ปกป้อง
+  <em>ข้อมูลของผู้ใช้</em> จากเว็บอื่น ไม่ได้ปกป้อง server
+</p>
+
+<h3>ลองเองด้วย curl</h3>
+<pre><code>$ curl -i -H "Origin: http://evil.example" http://localhost:3000/health
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+…
+{"status":"ok"}</code></pre>
+<p>
+  server ตอบ body ครบ · header ประกาศ origin อื่นที่ไม่ใช่ <code>evil.example</code> แต่
+  <code>curl</code> ไม่ใช่ browser จึงไม่มีใครเทียบ และแสดง body ให้ดูตามปกติ ·
+  ถ้า middleware ตั้ง <code>origin</code> เป็น string คงที่ มันจะประกาศค่าเดิมทุกครั้งโดยไม่ดู
+  <code>Origin</code> ที่ส่งมาด้วยซ้ำ — การเทียบเกิดที่ browser ทั้งหมด
+</p>
+
+<h3>ทำไม CORS error ถึง debug ยาก</h3>
+<p>
+  JS ไม่เคยได้เห็น response จึงไม่มี status หรือ body ให้ log · <code>fetch</code> ได้แค่
+  <code>TypeError: Failed to fetch</code> · ที่ที่เห็นของจริงคือแท็บ <strong>Network</strong>
+  ใน DevTools (request มี status จริง) หรือยิงซ้ำด้วย <code>curl</code>
+</p>
+
+<h2>5. ตั้งค่าฝั่ง server (Express)</h2>
+
+<pre><code>import cors from "cors";
+
+app.use(cors({ origin: "http://localhost:5173", credentials: true }));</code></pre>
+
+<ul>
+  <li><code>origin</code> → ค่าที่จะใส่ใน <code>Access-Control-Allow-Origin</code></li>
+  <li>
+    <code>credentials: true</code> → เพิ่ม <code>Access-Control-Allow-Credentials: true</code>
+    · request ที่แนบ cookie ข้าม origin ต้องได้รับอนุญาตจาก<strong>สองฝั่ง</strong>:
+    client ขอแนบ (<code>credentials: "include"</code> ใน fetch หรือ <code>withCredentials: true</code>
+    ใน axios) และ server ตอบ header นี้ · ขาดฝั่งใดฝั่งหนึ่ง → cookie ไม่ถูกส่งหรือไม่ถูกเก็บ →
+    login สำเร็จแต่ request ถัดไปได้ 401
+  </li>
+  <li><strong><code>origin: "*"</code> ใช้คู่กับ credentials ไม่ได้</strong> — browser ปฏิเสธ ต้องระบุ origin ตรงตัว</li>
+</ul>
+
+<h3>Preflight — ทำไม <code>cors()</code> ต้องอยู่ก่อน route</h3>
+<p>
+  request แบบ "simple" คือ <code>GET</code>/<code>HEAD</code>/<code>POST</code> ที่มีแค่ header
+  พื้นฐาน และ <code>Content-Type</code> เป็นแบบที่ HTML form ส่งได้ (เช่น
+  <code>application/x-www-form-urlencoded</code>) · request อื่น เช่นมี
+  <code>Content-Type: application/json</code> หรือ method <code>PUT</code>/<code>DELETE</code> → browser ส่ง <code>OPTIONS</code> ไปถามก่อนว่า
+  method และ header นี้ยิงได้ไหม ผ่านแล้วค่อยส่ง request จริง · ถ้า <code>cors()</code>
+  อยู่หลัง route หรือผูกไว้กับ <code>app.get</code> → <code>OPTIONS</code> ไม่ได้ header
+  → preflight ไม่ผ่าน → <strong>request จริงไม่ถูกส่งเลย</strong>
+</p>
+
+<h2>6. CORS ไม่ใช่เกราะกัน CSRF</h2>
+
+<p>
+  เพราะ CORS ไม่ได้หยุด request — form บนเว็บอื่นที่ POST เข้ามาก็ไปถึง server และทำงาน
+  เสร็จ สิ่งที่กัน CSRF ต้องเป็นสิ่งที่ <strong>server ตรวจเอง</strong> เช่น auth library ที่ตรวจ
+  header <code>Origin</code> กับรายชื่อที่อนุญาต (Better Auth เรียกค่านี้ว่า <code>trustedOrigins</code>):
+</p>
+
+<table class="plain">
+  <thead><tr><th></th><th>CORS</th><th>ตรวจ Origin ที่ server</th></tr></thead>
+  <tbody>
+    <tr><td>ใครบังคับ</td><td>browser</td><td>server</td></tr>
+    <tr><td>กันอะไร</td><td>เว็บอื่น<strong>อ่าน</strong> response</td><td>เว็บอื่น<strong>สั่งเปลี่ยนข้อมูล</strong> (CSRF)</td></tr>
+    <tr><td><code>curl -H "Origin: http://evil.example"</code></td><td>ผ่าน — ไม่มีใครเทียบ</td><td>ไม่ผ่าน → <code>403</code></td></tr>
+  </tbody>
+</table>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>browser เป็นคนบล็อก และบล็อกการอ่าน response ไม่ใช่การส่ง request —
+    server ทำงานเสร็จไปแล้วเสมอ</strong> ·
+    <strong>CORS คือ server ประกาศว่าใครอ่านได้ มันเป็นกลไกเปิดประตูที่ Same-Origin Policy ปิดไว้</strong> ·
+    <strong>อะไรที่ browser บังคับ ทะลุได้ด้วยเครื่องมือที่ไม่ใช่ browser — ความปลอดภัยจริงต้องตรวจที่ server</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

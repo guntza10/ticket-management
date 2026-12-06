@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Background jobs และ job queue</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Background jobs และ job queue</h1>
+<p class="lede">
+  งานที่ช้ากว่าที่ request รอได้ ต้องย้ายออกจาก request · วิธีที่ง่ายที่สุด
+  (fire and forget) พังตรงไหน และ job queue แก้ตรงไหน
+</p>
+
+<h2>1. งานแบบไหนเรียกว่า background job</h2>
+
+<p>
+  งานที่ <strong>ต้องทำ</strong> แต่ <strong>คนที่ยิง request เข้ามาไม่ต้องรอผล</strong>
+  — เรียก third-party API, ส่ง email, สร้าง PDF, resize รูป, sync ไปอีกระบบ
+</p>
+
+<p>
+  ที่ทำให้มันคนละเรื่องกับงานใน request คือ <strong>เวลา</strong> เขียน row ลง database
+  ใช้หลัก milliseconds เรียก API ภายนอกใช้หลักวินาทีถึงหลักนาที
+  และตัวเลขที่สองนั้น <strong>เราควบคุมไม่ได้</strong> เพราะมันขึ้นกับระบบของคนอื่น
+</p>
+
+<p>
+  ถ้าปล่อยงานช้าไว้ใน request: client รอจนครบ timeout แล้วตัดการเชื่อมต่อ —
+  และ <strong>มันไม่รู้ว่างานสำเร็จหรือไม่</strong> รู้แค่ว่าไม่ได้คำตอบ
+</p>
+
+<h3>สามคำนี้อยู่คนละชั้น และนี่คือจุดที่สับสนกันบ่อยที่สุด</h3>
+
+<table>
+  <thead><tr><th>คำ</th><th>คือชั้นอะไร</th></tr></thead>
+  <tbody>
+    <tr><td>background job</td><td><strong>ตัวงาน</strong> — งานที่ต้องทำแต่ client ไม่ต้องรอผล</td></tr>
+    <tr><td>fire and forget</td><td><strong>วิธีรันงานนั้น แบบที่ 1</strong> — เก็บไว้ใน memory</td></tr>
+    <tr><td>job queue</td><td><strong>วิธีรันงานนั้น แบบที่ 2</strong> — เก็บไว้ใน record</td></tr>
+  </tbody>
+</table>
+
+<div class="box warn">
+  <p>
+    <span class="key">ทั้งสองวิธีรัน background job เหมือนกัน</span> — งานส่ง email
+    ยืนยันเป็น background job ทั้งตอนที่รันด้วย fire and forget และตอนที่รันด้วย queue
+    มันไม่ได้เลิกเป็น background job เพราะย้ายไปอยู่ใน queue
+  </p>
+  <p>
+    ฉะนั้นประโยคที่ถูกคือ <strong>"fire and forget ต่างจาก job queue ตรงที่…"</strong>
+    ไม่ใช่ "background job ต่างจาก job queue ตรงที่…" · ข้อ 2 กับข้อ 4 ข้างล่าง
+    คือสองวิธีนั้น ไม่ใช่สองเรื่อง
+  </p>
+</div>
+
+<p>
+  ที่มันไม่ใช่เรื่องเล่นคำ: แยกสามชั้นนี้ออกแล้ว <strong>การตัดสินใจกลายเป็นคำถามสองข้อ
+  ที่เรียงกัน</strong> — (1) งานนี้เป็น background job ไหม คือ client ต้องรอผลหรือเปล่า
+  · (2) ถ้าใช่ จะรันด้วยวิธีไหน ซึ่งเป็นคำถามในข้อ 7 ถ้ารวมสองชั้นเป็นชั้นเดียว
+  คำถามข้อ 2 จะหายไป เหลือแค่ "ใช้ queue หรือไม่ใช้" ซึ่งตอบไม่ได้เพราะไม่มีเกณฑ์
+</p>
+
+<h2>2. fire and forget คืออะไร</h2>
+
+<p><strong>ตอบ client ไปก่อน แล้วค่อยเรียกงานนั้นโดยไม่ <code>await</code></strong></p>
+
+<pre><code>app.post("/orders", async (req, res) =&gt; {
+  const order = await db.order.create({ data: req.body });
+
+  res.status(201).json({ order });      // ตอบไปแล้ว request จบ
+
+  sendConfirmationEmail(order)          // ไม่มี await
+    .catch((err) =&gt; console.error(err));
+});</code></pre>
+<p class="cap">การไม่มี <code>await</code> คือทั้งหมดของ "fire and forget"</p>
+
+<p>ไล่เวลาดู สมมติ email ใช้ 4 วินาที:</p>
+
+<table>
+  <thead><tr><th>เวลา</th><th>เกิดอะไร</th></tr></thead>
+  <tbody>
+    <tr><td>5 ms</td><td>เขียน order ลง database เสร็จ</td></tr>
+    <tr><td>6 ms</td><td>ตอบ <code>201</code> → <strong>client จบงาน ตัดการเชื่อมต่อ ไปแล้ว</strong></td></tr>
+    <tr><td>6 – 4,000 ms</td><td><code>sendConfirmationEmail</code> ยังทำงานอยู่ ไม่มีใครรอมัน</td></tr>
+  </tbody>
+</table>
+
+<p>
+  ตัวเลขที่ต้องเห็นคือ <strong>6 ms กับ 4,000 ms</strong> — งานมีชีวิตอยู่นานกว่า
+  request ที่สั่งมันประมาณ 600 เท่า
+</p>
+
+<h2>3. ทำไมมันพัง — ต้นตอข้อเดียว</h2>
+
+<div class="box warn">
+  <p>
+    <span class="key">ตลอด 4 วินาทีนั้น สิ่งเดียวที่รู้ว่า "งานนี้ต้องทำ" คือ promise object
+    ที่อยู่ใน memory ของ process</span> ไม่มีที่ไหนนอก process นั้นบันทึกเรื่องนี้เลย
+  </p>
+</div>
+
+<p>
+  <strong>memory หายเมื่อ process ตาย · database ไม่หาย</strong> ข้อเท็จจริงเดียวนี้
+  ทำให้เกิดผล 4 ข้อข้างล่าง ซึ่งคือเรื่องเดียวกันมองจากคนละมุม ไม่ใช่ปัญหา 4 เรื่อง
+</p>
+
+<ul>
+  <li>
+    <strong>process ตายกลางคัน งานหายเงียบ</strong> — deploy, restart, crash, OOM kill
+    ล้วนทำให้ promise ที่ค้างอยู่หายไปโดย <strong>ไม่มี error ไม่มี log
+    ไม่มีร่องรอยอะไรเลย</strong> เพราะคนที่จะ log คือ process ที่ตายไปแล้ว
+  </li>
+  <li>
+    <strong><code>.catch</code> ทำได้แค่ log</strong> — request จบไปตั้งแต่ ms ที่ 6
+    ไม่มีใครเหลืออยู่ให้รายงาน จะส่ง HTTP error ก็ไม่ได้ จะบอก user ก็ไม่ได้
+    และ log ไม่มีใครอ่านจนกว่าจะมีคนมาบ่น
+  </li>
+  <li>
+    <strong>ไม่มี retry ที่เชื่อถือได้</strong> — เขียน retry loop ได้
+    แต่ loop นั้นอยู่ใน memory เดียวกัน process ตาย retry ตายตาม
+    และ "ลองไปกี่ครั้งแล้ว" หายไปด้วย
+  </li>
+  <li>
+    <strong>แยกไม่ออกว่า "ยังไม่ทำ" หรือ "ทำแล้วพัง"</strong> — ถ้าสถานะของงานคือ
+    "ยังไม่มีผลลัพธ์อยู่ใน database" สองกรณีนี้หน้าตาเหมือนกันเป๊ะ
+    เลยไม่มีทางไปตามเก็บของที่พัง แม้ตั้งใจจะไปตาม
+  </li>
+</ul>
+
+<h2>4. job queue คืออะไร</h2>
+
+<div class="box">
+  <p>
+    <span class="key">คือที่เก็บงานที่ต้องทำ ซึ่งอยู่นอก process</span> — ปกติคือตารางใน
+    database หรือ Redis โดย <strong>หนึ่ง record = งานหนึ่งชิ้น</strong>
+    บวกกับ <strong>worker</strong> คือ loop ที่คอยหยิบ record จากที่เก็บนั้นมาทำ
+  </p>
+</div>
+
+<p>โค้ดในข้อ 2 เขียนใหม่:</p>
+
+<pre><code>// ใน request handler — จดว่าต้องทำ แล้วตอบ ไม่ได้ทำงานเอง
+app.post("/orders", async (req, res) =&gt; {
+  const order = await db.order.create({ data: req.body });
+
+  await queue.add("send-confirmation", { orderId: order.id });  // ~2 ms
+
+  res.status(201).json({ order });
+});
+
+// worker — loop แยก อาจอยู่ไฟล์อื่น process อื่น
+worker.process("send-confirmation", async (job) =&gt; {
+  await sendConfirmationEmail(job.data.orderId);
+});</code></pre>
+
+<div class="box ok">
+  <p>
+    <span class="key">ประโยคเดียวที่เป็นแกนของทั้งเรื่อง: งานย้ายจาก memory ไปอยู่ใน record</span>
+  </p>
+  <p>
+    ก่อนตอบ client เราไม่ได้ทำงาน เราแค่ <strong>จดไว้ว่าต้องทำ</strong> —
+    และการจดใช้เวลาระดับเดียวกับการเขียน row ธรรมดา ฉะนั้นมันอยู่
+    <strong>ก่อน</strong> การตอบ client ได้ โดยไม่ทำให้ client รอ
+  </p>
+</div>
+
+<p>
+  ตำแหน่งของ <code>await queue.add(...)</code> ที่อยู่ <strong>ก่อน</strong>
+  <code>res.json</code> คือสิ่งที่ fire and forget ทำไม่ได้ เพราะของที่ fire and forget
+  เลื่อนออกไปคือ <em>ตัวงาน</em> ซึ่งช้า แต่ของที่ queue ทำก่อนตอบคือ <em>การจด</em> ซึ่งเร็ว
+</p>
+
+<h2>5. retry เกิดขึ้นได้เพราะ record จำได้</h2>
+
+<p>record ของ job เก็บสองอย่างที่สำคัญที่สุด:</p>
+
+<table>
+  <thead><tr><th>field</th><th>คืออะไร</th></tr></thead>
+  <tbody>
+    <tr><td>state</td><td><code>pending</code> → <code>active</code> → <code>completed</code> หรือ <code>failed</code></td></tr>
+    <tr><td>attempts</td><td>ลองไปกี่ครั้งแล้ว</td></tr>
+  </tbody>
+</table>
+
+<p>วงจรทั้งหมดเป็นแค่การอัปเดตสอง field นี้:</p>
+
+<ol>
+  <li>enqueue → <code>pending</code></li>
+  <li>worker หยิบ → <code>active</code></li>
+  <li>สำเร็จ → <code>completed</code></li>
+  <li>
+    พัง → <code>attempts</code> บวกหนึ่ง · ยังไม่ครบเพดาน กลับไป <code>pending</code>
+    เพื่อลองใหม่ · ครบเพดานแล้ว เป็น <code>failed</code> และอยู่ตรงนั้นจนมีคนมาจัดการ
+  </li>
+</ol>
+
+<p>
+  <strong>ข้อ 4 คือทั้งหมดของคำว่า retry</strong> ไม่มีอะไรวิเศษ ที่วิเศษคือสอง field นั้น
+  อยู่ใน database ไม่ใช่ใน memory — ฉะนั้น process restart ตรงไหนก็จำได้ว่าค้างอยู่ตรงไหน
+</p>
+
+<p>
+  การหน่วงก่อนลองใหม่ควรเพิ่มขึ้นทุกครั้ง (1s → 2s → 4s → 8s, เรียก
+  <strong>exponential backoff</strong>) เพราะถ้า API ปลายทางล่ม การยิงซ้ำถี่ๆ
+  จาก job หลายพันชิ้นคือการซ้ำเติมมัน
+</p>
+
+<h2>6. ราคาที่จ่าย — job อาจรันซ้ำ</h2>
+
+<div class="box warn">
+  <p>
+    <span class="key">queue แทบทุกตัวรับประกันแบบ at-least-once ไม่ใช่ exactly-once</span>
+    แปลว่า <strong>งานหนึ่งชิ้นอาจถูกทำมากกว่าหนึ่งครั้ง</strong> และนี่ไม่ใช่ bug
+    มันคือราคาของการรับประกันว่างานจะไม่หาย
+  </p>
+</div>
+
+<p>
+  เหตุผลตรงไปตรงมา: worker ทำงานเสร็จแล้ว แต่ตายก่อนจะได้เขียนว่า <code>completed</code>
+  จาก queue มองเข้ามา งานนั้นคือ <code>active</code> ที่ไม่มีคนทำ เลยเอากลับมาแจกใหม่ —
+  <strong>queue แยกไม่ได้ว่า "ทำเสร็จแล้วแต่ยังไม่ได้รายงาน" ต่างจาก "ตายก่อนทำเสร็จ"</strong>
+</p>
+
+<p>
+  ฉะนั้น job handler ต้อง <strong>idempotent</strong> — <em>ทำซ้ำกี่ครั้งก็ได้ผลเท่ากับ
+  ทำครั้งเดียว</em> ไม่ใช่ห้ามรันซ้ำ แต่คือรันซ้ำแล้วไม่เกิดความเสียหาย
+</p>
+
+<pre><code>// ไม่ idempotent — รันซ้ำแล้วตัดเงินซ้ำ
+await chargeCard(order.total);
+
+// idempotent — ส่ง key เดียวกันซ้ำ ปลายทางตัดเงินครั้งเดียว
+await chargeCard(order.total, { idempotencyKey: `order-${order.id}` });</code></pre>
+
+<p>
+  วิธีที่ใช้บ่อยคือส่ง <strong>idempotency key</strong> ที่ derive จาก id ของเราไปให้ปลายทาง
+  (payment API ส่วนใหญ่รองรับ) หรือออกแบบการเขียนให้เป็น "ตั้งค่าเป็น X" แทน "บวกหนึ่ง" —
+  แบบแรกรันซ้ำได้ผลเท่าเดิม แบบหลังไม่
+</p>
+
+<div class="box">
+  <p>
+    <span class="key">นี่คือเหตุผลที่ payload ของ job ควรเก็บแค่ id ไม่ใช่ object ก้อนใหญ่</span>
+    job ที่เก็บ snapshot ของข้อมูลไว้ เวลา retry อีกสองชั่วโมงถัดมาจะทำงานด้วยข้อมูลที่เก่าไปแล้ว
+    ส่วน job ที่เก็บแค่ id จะไปอ่านของจริงตอนทำ เลยเห็นสถานะปัจจุบันเสมอ
+  </p>
+</div>
+
+<h2>7. เลือกวิธีรัน ด้วยคำถามเดียว</h2>
+
+<p>
+  นี่คือคำถามข้อ 2 จากสองข้อในข้อ 1 — มาถึงตรงนี้แปลว่าตอบข้อแรกไปแล้วว่างานนี้
+  เป็น background job
+</p>
+
+<div class="box">
+  <p>
+    <span class="key">ถ้างานนี้หายไปเงียบๆ จะมีใครเดือดร้อนไหม</span>
+  </p>
+  <p>
+    เดือดร้อน → ต้องมี <strong>record</strong> ไม่ใช่ promise · ไม่เดือดร้อน →
+    fire and forget ก็พอ และต้องเป็นการยอมรับผลนั้นอย่างตั้งใจ ไม่ใช่เพราะยังไม่ได้คิด
+  </p>
+</div>
+
+<p>สิ่งที่ queue <strong>ไม่ได้</strong> แก้ และต้องทำแยก:</p>
+
+<ul>
+  <li>
+    <strong>ยังไม่มีคนเห็น</strong> — job ที่ <code>failed</code> นอนอยู่ในตารางเฉยๆ
+    queue ทำให้ "ข้อมูลมีอยู่" แต่ "มีคนรู้" ต้องทำเพิ่ม: dashboard, alert,
+    หรือหน้าจอที่บอก user ว่าอะไรยังไม่เสร็จ
+  </li>
+  <li>
+    <strong>งานยังพังเหมือนเดิม ถ้าปลายทางพัง</strong> — API ล่ม 3 ชั่วโมง retry
+    ก็พังครบทุกครั้ง queue ให้เวลาและให้ร่องรอย ไม่ได้ให้ความสำเร็จ
+  </li>
+</ul>
+
+<footer>
+  <p>
+    สามประโยคที่เหลือถ้าลืมทั้งไฟล์: <strong>fire and forget เก็บ "งานที่ต้องทำ"
+    ไว้ใน memory ซึ่งหายพร้อม process</strong> ·
+    <strong>job queue เก็บมันไว้ใน record ซึ่งไม่หาย — retry กับการตามของที่พัง
+    เป็นผลที่ตามมาจากข้อนี้</strong> ·
+    <strong>ราคาที่จ่ายคือ job อาจรันซ้ำ ฉะนั้น handler ต้อง idempotent</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

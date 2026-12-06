@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Better Auth setup — Express + Prisma</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Better Auth setup — Express + Prisma</h1>
+<p class="lede">
+  สามไฟล์ที่หมุนรอบ object <code>auth</code> ตัวเดียว: config · การต่อเข้า Express ·
+  middleware ที่ตรวจ session · พร้อมเหตุผลว่าทำไมลำดับบรรทัดใน Express ถึงสำคัญ
+</p>
+<nav class="see">อ่านก่อน: <a href="why-better-auth.html">Better Auth คืออะไร</a> · อ่านต่อ: <a href="auth-roles-and-seeding.html">ปิด sign-up, role และ seed admin</a> · <a href="express-middleware-and-routing.html">Express middleware</a></nav>
+
+<h2>1. ภาพรวม</h2>
+
+<pre><code>auth.ts          → config: เก็บข้อมูลที่ไหน · login วิธีไหน
+server.ts        → เปิด endpoint /api/auth/* ให้ Better Auth ตอบเอง (sign-in, sign-out, get-session …)
+require-auth.ts  → middleware ที่อ่าน cookie แล้วตัดสินว่าจะปล่อย request ไป route อื่นไหม</code></pre>
+
+<h2>2. <code>auth.ts</code> — config</h2>
+
+<pre><code>import { betterAuth } from "better-auth";
+import { prismaAdapter } from "better-auth/adapters/prisma";
+import { prisma } from "./db";
+
+export const auth = betterAuth({
+  database: prismaAdapter(prisma, { provider: "postgresql" }),
+  emailAndPassword: { enabled: true },
+});</code></pre>
+
+<ul>
+  <li><code>betterAuth({...})</code> คืน object <code>auth</code> ที่ถือ logic ทั้งหมด · ไฟล์อื่น import ตัวนี้ไปใช้</li>
+  <li>
+    <code>prismaAdapter(prisma, …)</code> บอกว่าอ่านเขียน user/session ผ่าน Prisma client ตัวไหน ·
+    ส่ง client <strong>ตัวเดียวกับที่แอปใช้</strong> เพื่อให้ใช้ connection pool เดียว ไม่เปิด connection ซ้ำ
+  </li>
+  <li><code>emailAndPassword.enabled</code> เปิด login ด้วย email + password (default เป็น <code>false</code>)</li>
+  <li>
+    สิ่งที่ไม่ได้เขียนใช้ค่า default: session เก็บใน database · secret อ่านจาก env
+    <code>BETTER_AUTH_SECRET</code> · base URL อ่านจาก <code>BETTER_AUTH_URL</code>
+  </li>
+</ul>
+
+<h2>3. <code>server.ts</code> — ต่อเข้า Express</h2>
+
+<pre><code>import { toNodeHandler } from "better-auth/node";
+
+app.all("/api/auth/*splat", toNodeHandler(auth));   // ① Better Auth ตอบเองทั้งโซน
+app.use(express.json());                             // ② อ่าน body เป็น JSON — ต้องอยู่หลัง ①
+app.use("/api/posts", postsRouter);                  // ③ route ของแอป ซึ่งใช้ requireAuth ข้างใน</code></pre>
+
+<h3>① mount handler</h3>
+<ul>
+  <li><code>toNodeHandler(auth)</code> แปลง handler ของ Better Auth ให้เป็น function ที่ Express เรียกได้</li>
+  <li><code>app.all</code> รับทุก method · <code>/api/auth/*splat</code> จับทุก path ใต้ <code>/api/auth/</code></li>
+  <li><code>*splat</code> คือ wildcard แบบมีชื่อของ Express 5 — Express 4 เขียน <code>*</code> เฉยๆ ได้ แต่ Express 5 ต้องตั้งชื่อ</li>
+</ul>
+
+<h3>② ทำไม <code>express.json()</code> ต้องอยู่หลัง ①</h3>
+<p>
+  body ของ request เป็น <strong>stream</strong> — ข้อมูลไหลเข้ามาทีละ chunk และ
+  <strong>อ่านได้ครั้งเดียว</strong> อ่านจบแล้วไม่มีข้อมูลเหลือให้อ่านอีก
+</p>
+<pre><code>app.use(express.json());                            // ❌ อยู่บน
+app.all("/api/auth/*splat", toNodeHandler(auth));
+
+POST /api/auth/sign-in/email
+  → express.json() อ่าน stream จนหมด ใส่ผลไว้ที่ req.body
+  → toNodeHandler พยายามอ่าน body จาก stream เอง → stream ว่างแล้ว → รอไปเรื่อยๆ
+  → request ค้างเป็น pending</code></pre>
+<p>
+  วาง handler ไว้ข้างบน: request ที่ขึ้นต้นด้วย <code>/api/auth/</code> ถูกตอบจบที่ ①
+  ไม่ไหลลงไปถึง ② · request อื่นไม่ match ① จึงไหลลงมาให้ <code>express.json()</code> แปลงตามปกติ
+</p>
+
+<h2>4. <code>require-auth.ts</code> — middleware ตรวจ session</h2>
+
+<pre><code>import { fromNodeHeaders } from "better-auth/node";
+import type { NextFunction, Request, Response } from "express";
+import { auth } from "./auth";
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+  if (!session) return res.status(401).json({ error: "unauthenticated" });
+  res.locals.session = session;
+  next();
+}</code></pre>
+
+<ul>
+  <li><code>getSession</code> อ่าน token จาก header <code>Cookie</code> → ค้นตาราง <code>session</code> → คืน <code>{ session, user }</code> หรือ <code>null</code></li>
+  <li>ส่ง <code>headers</code> ไม่ใช่ <code>body</code> เพราะ token อยู่ใน cookie ซึ่งเป็น header</li>
+  <li>ไม่มี session → ตอบ <code>401</code> แล้ว <code>return</code> โดยไม่เรียก <code>next()</code> → handler ไม่ถูกเรียก</li>
+  <li>มี session → เก็บไว้ที่ <code>res.locals.session</code> ให้ middleware และ handler ตัวถัดไปอ่าน แล้ว <code>next()</code></li>
+  <li>
+    เพราะ <code>getSession</code> ค้น database ทุกครั้ง การลบ row ใน <code>session</code>
+    มีผลทันที — request ถัดไปของคนนั้นได้ 401
+  </li>
+</ul>
+
+<h2>5. <code>getSession()</code> คืนอะไร</h2>
+
+<pre><code>{
+  "session": { "id": "…", "token": "k8Fq2…", "expiresAt": "2026-12-13T10:00:00Z", "userId": "u_42", "ipAddress": "…", "userAgent": "…" },
+  "user":    { "id": "u_42", "name": "Ann", "email": "ann@example.com", "emailVerified": true, "image": null, "createdAt": "…", "updatedAt": "…" }
+}</code></pre>
+
+<table class="plain">
+  <thead><tr><th>ส่วน</th><th>คือ</th><th>มาจากตาราง</th></tr></thead>
+  <tbody>
+    <tr><td><code>session</code></td><td>การ login ครั้งนี้ — token, เวลาหมดอายุ</td><td><code>session</code></td></tr>
+    <tr><td><code>user</code></td><td>คนที่ login — ชื่อ, email</td><td><code>user</code></td></tr>
+  </tbody>
+</table>
+
+<div class="box warn">
+  <p>
+    <span class="key"><code>user</code> มีแค่ field ที่ Better Auth รู้จัก</span> —
+    <code>id, name, email, emailVerified, image, createdAt, updatedAt</code> · คอลัมน์ที่เรา
+    เพิ่มเองในตาราง เช่น <code>role</code> จะไม่โผล่ จนกว่าจะประกาศผ่าน
+    <code>user.additionalFields</code> (ดู <a href="auth-roles-and-seeding.html">ปิด sign-up, role และ seed admin</a>)
+  </p>
+</div>
+
+<h2>6. สี่ตารางที่ Better Auth ใช้</h2>
+
+<p>CLI ของ Better Auth (<code>npx auth@latest generate</code>) เขียน model เหล่านี้ลง <code>schema.prisma</code>:</p>
+<table class="plain">
+  <thead><tr><th>model</th><th>เก็บอะไร</th></tr></thead>
+  <tbody>
+    <tr><td><code>User</code></td><td>ตัวตน: name, email · <strong>ไม่มี password</strong></td></tr>
+    <tr><td><code>Account</code></td><td>วิธี login หนึ่งวิธีต่อหนึ่ง row: <code>providerId</code> = <code>"credential"</code> (email/password) หรือ <code>"google"</code> ฯลฯ · <strong>password hash อยู่ที่นี่</strong></td></tr>
+    <tr><td><code>Session</code></td><td>server-side session: <code>token</code> (ค่าใน cookie), <code>expiresAt</code>, <code>userId</code></td></tr>
+    <tr><td><code>Verification</code></td><td>token ชั่วคราว เช่น ลิงก์ยืนยัน email หรือ reset password</td></tr>
+  </tbody>
+</table>
+<p>
+  <strong>ทำไมแยก User กับ Account:</strong> คนหนึ่งคนอาจ login ได้หลายวิธี — ทั้ง password
+  และ Google — ซึ่งคือ User หนึ่ง row กับ Account สอง row · ถ้า password อยู่ใน User
+  ตารางจะมีที่ให้วิธี login เดียว
+</p>
+<p>
+  <code>Session</code> และ <code>Account</code> มี <code>onDelete: Cascade</code> บน
+  <code>userId</code> → ลบ User แล้ว session และ account ของคนนั้นถูกลบตาม
+</p>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>request body เป็น stream ที่อ่านได้ครั้งเดียว Better Auth
+    ต้องอ่านเอง จึงต้อง mount ไว้เหนือ <code>express.json()</code></strong> ·
+    <strong><code>requireAuth</code> ส่ง header ให้ <code>getSession</code> ซึ่งค้นตาราง
+    session ทุกครั้ง — ไม่เจอตอบ 401 เจอเก็บไว้ที่ <code>res.locals</code></strong> ·
+    <strong>password hash อยู่ใน Account ไม่ใช่ User เพราะคนหนึ่งคน login ได้หลายวิธี</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

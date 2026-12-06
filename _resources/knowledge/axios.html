@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>axios — ทำไมไม่ใช้ fetch เฉยๆ</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>axios — ทำไมไม่ใช้ <code>fetch</code> เฉยๆ</h1>
+<p class="lede">
+  <code>fetch</code> ทำได้ทุกอย่างที่ axios ทำ · ที่ต่างคืองานสี่อย่างที่ <code>fetch</code>
+  ให้เราทำเองทุก request ส่วน axios ให้ตั้งไว้ที่เดียว — และงานที่ต้องทำซ้ำทุกครั้ง คืองานที่วันหนึ่งจะลืม
+</p>
+<nav class="see">คู่กับ: <a href="tanstack-query.html">TanStack Query</a> (แก้คนละปัญหา) · เกี่ยวข้อง: <a href="cors-and-same-origin-policy.html">CORS</a></nav>
+
+<h2>1. งานสี่อย่างที่ <code>fetch</code> ให้ทำเองทุก request</h2>
+
+<pre><code>const response = await fetch(`${API_URL}/api/posts`, {   // ① ต่อ URL เอง
+  credentials: "include",                                 // ② ขอแนบ cookie เอง
+});
+if (!response.ok) {                                       // ③ เช็ค status เอง
+  throw new Error(`Request failed (${response.status})`);
+}
+const data = await response.json();                       // ④ แปลง JSON เอง</code></pre>
+
+<p>
+  แอปที่มี 20 endpoint = เขียนสี่บรรทัดนี้ 20 ครั้ง · ลืมข้อ ② ที่ endpoint เดียว →
+  endpoint นั้นได้ 401 ทั้งที่ผู้ใช้ login อยู่ · ลืมข้อ ③ → error จาก server ถูกส่งต่อไปเป็น
+  "ข้อมูล" แล้วไปพังที่อื่น
+</p>
+
+<h2>2. <code>axios.create()</code> — ตั้งครั้งเดียว</h2>
+
+<pre><code>import axios from "axios";
+
+export const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL,
+  withCredentials: true,
+});</code></pre>
+
+<pre><code>const { data } = await api.get("/api/posts");       // ①②③④ ครบ
+await api.post("/api/posts", { title: "Hello" });</code></pre>
+
+<table>
+  <thead><tr><th>option</th><th>แทนอะไรใน fetch</th></tr></thead>
+  <tbody>
+    <tr><td>baseURL</td><td>การต่อ <code>`${API_URL}/…`</code> ทุกครั้ง</td></tr>
+    <tr><td>withCredentials: true</td><td><code>credentials: "include"</code> — ขอให้ browser แนบ cookie กับ request ข้าม origin (default ของ axios คือ <code>false</code>)</td></tr>
+  </tbody>
+</table>
+<p>
+  ข้อ ④ axios ทำเอง: response ที่เป็น JSON ถูกแปลงแล้วอยู่ที่ <code>data</code> ·
+  ฝั่ง server ยังต้องตอบ <code>Access-Control-Allow-Credentials: true</code> ด้วย cookie ถึงจะไปถึง
+  (ดู <a href="cors-and-same-origin-policy.html">CORS</a>)
+</p>
+
+<h2>3. ความต่างที่สำคัญที่สุด — <code>fetch</code> ไม่ถือว่า 4xx/5xx คือ error</h2>
+
+<pre><code>fetch   ได้ 403 → promise resolve ตามปกติ → ต้องเช็ค response.ok เอง
+axios   ได้ 403 → promise reject           → เข้า catch</code></pre>
+
+<p>
+  <code>fetch</code> reject เฉพาะตอน<strong>ไม่ได้คำตอบกลับมาเลย</strong>: server ไม่ตอบ ·
+  เน็ตหลุด · CORS ไม่ผ่าน · ถูก <code>abort()</code> · สำหรับ <code>fetch</code> แล้ว 401, 404,
+  500 คือ "ได้คำตอบแล้ว"
+</p>
+<p>
+  axios ตัดสินด้วย option <code>validateStatus</code> ซึ่ง default คือ
+  <code>status &gt;= 200 &amp;&amp; status &lt; 300</code> — นอกช่วงนี้ reject ด้วย
+  <code>AxiosError</code> ที่มี <code>error.response.status</code> ให้แยกกรณีได้:
+</p>
+<pre><code>import { isAxiosError } from "axios";
+
+try {
+  await api.post("/api/users", values);
+} catch (error) {
+  if (isAxiosError(error) &amp;&amp; error.response?.status === 409) {
+    // email ซ้ำ — บอกผู้ใช้ที่ช่อง email
+  }
+  throw error;
+}</code></pre>
+
+<h2>4. generic <code>&lt;T&gt;</code> — เราเป็นคนบอก ไม่มีใครตรวจ</h2>
+
+<pre><code>type Post = { id: number; title: string };
+const { data } = await api.get&lt;{ posts: Post[] }&gt;("/api/posts");
+//      ^ TypeScript เชื่อว่า data คือ { posts: Post[] }</code></pre>
+
+<div class="box warn">
+  <p>
+    <span class="key">axios ไม่รู้ว่า server ตอบอะไร และไม่ตรวจ</span> — <code>&lt;T&gt;</code>
+    คือคำประกาศของเรา ถ้า server เปลี่ยน <code>posts</code> เป็น <code>items</code>
+    TypeScript ไม่เตือน และ <code>data.posts</code> จะเป็น <code>undefined</code> ตอนรัน
+    · ถ้าต้องการให้ตรวจจริง ต้อง parse response ด้วย schema เช่น zod
+  </p>
+</div>
+
+<h2>5. สิ่งที่ axios ไม่ได้ทำ</h2>
+
+<p>axios จบหน้าที่ตรงที่ข้อมูลมาถึงมือ · ที่เหลือยังเป็นของเรา:</p>
+<ul>
+  <li>ข้อมูลที่ได้มาเก็บไว้ที่ไหน</li>
+  <li>ระหว่างรอแสดงอะไร · พลาดแล้วแสดงอะไร</li>
+  <li>ออกจากหน้าแล้วกลับมา ต้องโหลดใหม่ไหม</li>
+  <li>ข้อมูลเดิมเก่าหรือยัง</li>
+</ul>
+<p>
+  ใช้ axios อย่างเดียว ก็ยังต้องเขียน <code>useState</code> สำหรับ data และ error
+  <code>useEffect</code> สำหรับยิง และ <code>AbortController</code> สำหรับยกเลิก ·
+  นั่นคืองานของ <a href="tanstack-query.html">TanStack Query</a>
+</p>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>axios ไม่ได้ทำอะไรที่ fetch ทำไม่ได้ มันย้ายงานที่ต้องทำทุก
+    request — baseURL, cookie, เช็ค status, แปลง JSON — ไปตั้งไว้ที่เดียว</strong> ·
+    <strong>fetch resolve เมื่อได้ 4xx/5xx ส่วน axios reject</strong> ·
+    <strong>axios = ไปเอาข้อมูลมา · TanStack Query = ดูแลข้อมูลที่เอามาแล้ว</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>

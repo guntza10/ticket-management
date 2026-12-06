@@ -428,10 +428,10 @@ A component, a hook, a module — the question is the same and it is **not** "is
 long?". Length is a symptom; a file that does one thing at 200 lines is fine and a file
 that does three things at 60 is not.
 
-The rules below are the operative ones. The same material worked through from first
-principles — with the `FormField` and `UsersTableRow` cases in full — is
-`_resources/knowledge/when-to-extract-a-component.md`; correct both when one of them
-goes out of date.
+The rules below are the operative ones, and the cases they were decided on live only
+here. `_resources/knowledge/when-to-extract-a-component.html` teaches the same concept
+with generic examples and names no file of this repo, so a decision recorded below does
+not need copying into it.
 
 **First decide which kind of thing it is**, because the two kinds are judged by
 different questions, and getting that backwards is how this repo has gone wrong before.

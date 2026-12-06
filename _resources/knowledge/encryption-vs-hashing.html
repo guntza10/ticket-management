@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encryption vs Hashing</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #5c5c5c; --rule: #e2e2e2;
+    --code-bg: #f4f4f5; --code-fg: #1a1a1a; --accent: #0f62d6;
+    --warn-bg: #fff8e6; --warn-border: #e0a800;
+    --ok-bg: #eef7f0; --ok-border: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c; --fg: #e8e8ea; --muted: #a0a0a8; --rule: #2e3138;
+      --code-bg: #1f2227; --code-fg: #e8e8ea; --accent: #6ea8ff;
+      --warn-bg: #2a2416; --warn-border: #b38600;
+      --ok-bg: #16251c; --ok-border: #3fa06a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Helvetica Neue", sans-serif;
+    font-size: 17px; line-height: 1.75;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: 2em; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.32em; line-height: 1.4; margin: 52px 0 16px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05em; margin: 28px 0 10px; }
+  p { margin: 0 0 16px; }
+  .lede { color: var(--muted); margin-bottom: 36px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.88em; background: var(--code-bg); color: var(--code-fg);
+    padding: 0.12em 0.36em; border-radius: 4px;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--rule); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.65; }
+  .cap { font-size: 0.86em; color: var(--muted); margin: -12px 0 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 0.93em; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td:first-child, th:first-child {
+    white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em;
+  }
+  ul, ol { margin: 0 0 20px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  .box { border-left: 3px solid var(--accent); background: var(--code-bg); padding: 16px 18px; border-radius: 0 8px 8px 0; margin: 0 0 24px; }
+  .box.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }
+  .box.ok { border-left-color: var(--ok-border); background: var(--ok-bg); }
+  .box :last-child { margin-bottom: 0; }
+  .key { font-weight: 600; }
+  table.plain td:first-child, table.plain th:first-child { white-space: normal; font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); }
+  nav.see { font-size: 0.92em; color: var(--muted); margin: -20px 0 36px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Encryption vs Hashing</h1>
+<p class="lede">
+  สองวิธีแปลงข้อมูลให้อ่านไม่ออก ที่ต่างกันตรงข้อเดียว: ถอดกลับได้หรือไม่ ·
+  และตอน login password ถูกป้องกันด้วยทั้งสองวิธี คนละช่วงเวลา
+</p>
+<nav class="see">เกี่ยวข้อง: <a href="authentication-and-authorization.html">Authentication, Session และ Authorization</a></nav>
+
+<h2>1. Encryption — ซ่อนไว้แล้วถอดกลับได้</h2>
+
+<pre><code>"hello" + key  → [encrypt] →  "x9#Qa…"     (ciphertext อ่านไม่รู้เรื่อง)
+"x9#Qa…" + key → [decrypt] →  "hello"      (ได้ของเดิมคืน)</code></pre>
+
+<ul>
+  <li>ต้องมี <strong>key</strong> ทั้งตอนเข้ารหัสและตอนถอด</li>
+  <li><strong>ถอดกลับได้</strong> — นี่คือเหตุผลที่มันมีอยู่</li>
+  <li>
+    ตัวอย่าง algorithm: <code>AES</code> ใช้ key เดียวทั้งเข้าและถอด (เรียก <em>symmetric</em>)
+    · <code>RSA</code> ใช้ key คนละตัว ตัวหนึ่งเข้า อีกตัวถอด (เรียก <em>asymmetric</em>) — HTTPS ใช้ทั้งสองแบบร่วมกัน
+  </li>
+  <li><strong>ใช้เมื่อ</strong>ต้องเอาข้อมูลกลับมาอ่านทีหลัง เช่น ข้อมูลที่วิ่งผ่านอินเทอร์เน็ต หรือ API key ของ third-party ที่ต้องส่งต่อ</li>
+</ul>
+
+<h2>2. Hashing — แปลงทางเดียว ใช้เทียบ</h2>
+
+<pre><code>"hello"  → [SHA-256] → 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+"hello"  → [SHA-256] → 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824   ← ค่าเดิมเสมอ
+"hello!" → [SHA-256] → ce06092fb948d9ffac7d1a376e404b26b7575bcc11ee05a4615fef4fec3a308b   ← ต่างกันหมด</code></pre>
+
+<ul>
+  <li><strong>ไม่มี key</strong> และ <strong>ไม่มีทางถอดกลับ</strong></li>
+  <li>input เดิม → output เดิมเสมอ · input ต่างไปตัวเดียว → output ต่างไปทั้งก้อน</li>
+  <li>output ยาวเท่าเดิมทุกครั้ง (SHA-256 ได้ 64 ตัวอักษร hex ไม่ว่า input ยาวแค่ไหน)</li>
+  <li><strong>ใช้เมื่อ</strong>แค่อยากรู้ว่าสองอย่างตรงกันไหม โดยไม่ต้องเก็บของจริงไว้</li>
+</ul>
+
+<h3>password ใช้ hash function อีกกลุ่มหนึ่ง</h3>
+<p>
+  SHA-256 ถูกออกแบบให้<strong>เร็ว</strong> ซึ่งเป็นข้อเสียสำหรับ password: ถ้า database หลุด
+  ผู้โจมตีลอง hash คำที่เดาได้หลายพันล้านคำต่อวินาที แล้วเทียบกับ hash ที่ได้ไป
+</p>
+<p>
+  password จึงใช้ <code>bcrypt</code> / <code>scrypt</code> / <code>argon2</code> ซึ่ง
+  ตั้งใจให้<strong>ช้า</strong>และกิน memory และใส่ <strong>salt</strong> — ค่าสุ่มต่อ user
+  ที่ผสมเข้าไปก่อน hash ทำให้ password <code>"123456"</code> ของสองคนได้ hash คนละค่า
+  ผู้โจมตีเลยต้องเดาทีละ user (Better Auth ใช้ <code>scrypt</code> เป็น default)
+</p>
+
+<h2>3. เทียบกัน</h2>
+
+<table class="plain">
+  <thead><tr><th></th><th>Encryption</th><th>Hashing</th></tr></thead>
+  <tbody>
+    <tr><td>key</td><td>มี</td><td>ไม่มี</td></tr>
+    <tr><td>ถอดกลับ</td><td>ได้ ด้วย key</td><td>ไม่ได้</td></tr>
+    <tr><td>ขนาด output</td><td>โตตาม input</td><td>คงที่</td></tr>
+    <tr><td>ใช้เพื่อ</td><td>ซ่อนไว้ อ่านทีหลัง</td><td>เทียบว่าตรงกันไหม</td></tr>
+  </tbody>
+</table>
+
+<h2>4. ตอน login ใช้ทั้งสองอย่าง</h2>
+
+<pre><code>[browser]  ผู้ใช้พิมพ์ password: "hunter2"
+    │
+    │  ส่งผ่าน HTTPS  ← encryption: คนดักฟังระหว่างทางเห็นแค่ ciphertext
+    ▼
+[server]   TLS ถอดออกมาเป็น "hunter2"
+           → scrypt("hunter2", salt ของ user นี้) → เทียบกับ hash ใน database
+                                                     ▲
+                       hashing: ถ้า database หลุด ผู้โจมตีได้แค่ hash ไม่ได้ password</code></pre>
+
+<ul>
+  <li><strong>encryption ป้องกันตอนเดินทาง · hashing ป้องกันตอนเก็บ</strong></li>
+  <li>
+    <strong>browser ไม่ hash password ก่อนส่ง</strong> — ถ้า browser ส่ง hash ไป server จะ
+    เทียบ hash นั้นตรงๆ แปลว่า hash กลายเป็น password ตัวจริงแทน ใครขโมย hash จาก database
+    ไปได้ก็ส่ง hash นั้นมา login ได้เลย
+  </li>
+  <li>dev บน <code>http://localhost</code> ไม่มี HTTPS ได้ เพราะ request ไม่ออกจากเครื่อง · production ต้องเป็น HTTPS</li>
+</ul>
+
+<footer>
+  <p>
+    สามประโยคที่ควรเก็บ: <strong>encryption มี key และถอดกลับได้ · hashing ไม่มี key และถอดกลับไม่ได้</strong> ·
+    <strong>password เก็บเป็น hash ด้วย algorithm ที่ตั้งใจให้ช้าและมี salt — bcrypt, scrypt, argon2 ไม่ใช่ SHA-256</strong> ·
+    <strong>ตอน login HTTPS ป้องกัน password ระหว่างทาง และ hash ป้องกันตอนเก็บ</strong>
+  </p>
+</footer>
+
+</main>
+</body>
+</html>
