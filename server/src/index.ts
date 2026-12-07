@@ -8,6 +8,11 @@ import agentsRouter from "./users/agents.routes.ts";
 import ticketsRouter from "./tickets/tickets.routes.ts";
 import inboundEmailRouter from "./tickets/inbound-email.routes.ts";
 import { CLIENT_ORIGIN, PORT } from "./config.ts";
+import { boss } from "./queue.ts";
+import {
+  createClassifyQueue,
+  workClassifyTicket,
+} from "./tickets/classify-queue.ts";
 
 const app = express();
 
@@ -82,6 +87,13 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   console.error(`[${req.method} ${req.originalUrl}]`, err);
   res.status(500).json({ error: "internal_error" });
 });
+
+// All three before listen, so the first request cannot reach a route that
+// sends a job to a queue that does not exist yet. Top-level await: this file is
+// ESM, and a failure here should stop the process rather than leave it serving.
+await boss.start();
+await createClassifyQueue();
+await workClassifyTicket();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

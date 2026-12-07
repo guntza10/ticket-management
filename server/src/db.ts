@@ -1,8 +1,8 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "./generated/prisma/client.ts";
 
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
   throw new Error(
     "DATABASE_URL is not set. Copy server/.env.example to server/.env and fill it in.",
   );
@@ -14,13 +14,18 @@ if (!connectionString) {
 // attach to the dev database.
 if (
   process.env.NODE_ENV === "test" &&
-  !new URL(connectionString).pathname.endsWith("_test")
+  !new URL(databaseUrl).pathname.endsWith("_test")
 ) {
   throw new Error(
-    `NODE_ENV=test but DATABASE_URL points at "${new URL(connectionString).pathname.slice(1)}". ` +
+    `NODE_ENV=test but DATABASE_URL points at "${new URL(databaseUrl).pathname.slice(1)}". ` +
       "A test run may only use a database whose name ends in _test — check for an exported DATABASE_URL.",
   );
 }
+
+// Exported after both checks above, which is what makes this the one place
+// either of them can be enforced. Narrowed to `string` by the throw, so a
+// reader cannot receive `undefined`.
+export const connectionString = databaseUrl;
 
 const adapter = new PrismaPg({ connectionString });
 const prisma = new PrismaClient({ adapter });

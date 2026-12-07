@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../db.ts";
-import { classifyTicket } from "./classify-ticket.ts";
+import { enqueueClassifyTicket } from "./classify-queue.ts";
 import { sanitizeBodyHtml } from "./sanitize-body-html.ts";
 import { requireWebhookSecret } from "../require-webhook-secret.ts";
 import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
@@ -119,32 +119,6 @@ function looksLikeReply(subject: string) {
   return REPLY_PREFIX.test(subject);
 }
 
-/**
- * Classifies the ticket and writes the answer to its row, after this route has
- * already answered. It never throws: nothing is waiting for it, so a failure
- * leaves `category` null — the state every ticket arrives in.
- */
-function classifyInBackground(ticket: {
-  id: number;
-  subject: string;
-  body: string;
-}) {
-  void classifyTicket({ subject: ticket.subject, body: ticket.body })
-    .then((category) =>
-      // `category: null` in the WHERE keeps the answer of an agent who
-      // classified the ticket by hand while this ran. `updateMany`, because
-      // finding no row to write is an ordinary outcome here rather than a P2025.
-      prisma.ticket.updateMany({
-        where: { id: ticket.id, category: null },
-        data: { category },
-      }),
-    )
-    .catch((err: unknown) => {
-      // The request is over, so this is the only place a failure can land.
-      console.error("[classify] ticket", ticket.id, err);
-    });
-}
-
 router.post("/", async (req, res) => {
   const parsed = inboundEmailSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -255,12 +229,16 @@ router.post("/", async (req, res) => {
     select: WEBHOOK_ANSWER_FIELDS,
   });
 
-  res.status(201).json({ ticket });
+  // Before the answer, because writing a job row costs a round trip rather than
+  // the seconds a model takes. Logged rather than answered: the ticket above is
+  // committed, and a 500 over a stored ticket is a delivery a provider sends again.
+  try {
+    await enqueueClassifyTicket(ticket.id);
+  } catch (err) {
+    console.error("[classify] enqueue", ticket.id, err);
+  }
 
-  // After the answer rather than before it, and that order is the whole of it:
-  // a model call in front of this line makes a mail provider wait seconds for
-  // a delivery that has already succeeded.
-  classifyInBackground(ticket);
+  res.status(201).json({ ticket });
 });
 
 export default router;

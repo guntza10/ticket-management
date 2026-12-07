@@ -1223,13 +1223,24 @@ The inbound-email webhook asks a model which category a new ticket belongs to
 own**, and the first that no caller is waiting for. `src/tickets/classify-ticket.ts`
 answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
 
-- **It runs after `res.status(201).json(…)`, with no `await`, and that placement is the
-  whole feature.** A model call in front of the answer makes a mail provider wait
-  seconds for a delivery that has already succeeded — and a provider that times out
-  **redelivers the same email**, which nothing here recognises (there is no `messageId`,
-  its own recorded gap). Measured through the route: the webhook answers in 3–17ms while
-  the model takes 2.1–6.1 seconds, so the gap being moved off the request path is two
-  orders of magnitude and not a tidy-up.
+- **The model call is off the request path, and since 2026-12-07 a job queue is what
+  keeps it there** — see **Job queue (pg-boss)** below. A model call in front of the
+  answer makes a mail provider wait seconds for a delivery that has already succeeded,
+  and a provider that times out **redelivers the same email**, which nothing here
+  recognises (there is no `messageId`, its own recorded gap). Measured through the route:
+  the webhook answers in 3–17ms while the model takes 2.1–6.1 seconds, so moving the gap
+  off the request path is two orders of magnitude and not a tidy-up.
+  - **It read "runs after `res.status(201).json(…)`, with no `await`" until the queue
+    arrived**, and the order is now the other way round: `enqueueClassifyTicket` runs
+    **before** the answer, because what it does is write a row rather than call a model.
+    Measured after the change: `201` in 10–86ms with `category` still `null` in the
+    answer.
+  - **The enqueue is wrapped in a `try`/`catch` that only logs**, which is the one place
+    this file's "no try/catch in the handler" rule is broken on purpose. The ticket row is
+    already committed by then, so answering `500` would make a provider redeliver an email
+    the server has stored — and the duplicate guard only fires on a `Re:`/`Fwd:` subject,
+    so a first delivery would come back as a second ticket. A lost classification is a
+    state the product already draws; a duplicate ticket is one nothing can clean up.
 - **Only a newly created ticket is classified.** The duplicate guard's branch — a
   follow-up appended to an existing thread — deliberately does not call it: that ticket
   was classified when it arrived, and a customer's *"any update on this?"* is the worst
@@ -1241,11 +1252,19 @@ answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
   rather than `update` because finding no row to write is an **ordinary** outcome on this
   path — a deleted ticket, or a human who got there first — and `update` would make each
   one a `P2025` to catch.
-- **Nothing is waiting, so a failure has nowhere to go but a log line.** One
-  `console.error("[classify] ticket", id, err)`, and `category` stays `null` — the state
-  every ticket arrives in and which the list already renders as an em dash. There is no
-  retry, no queue and no column recording that the attempt happened, which is the honest
-  cost of the non-blocking shape rather than an oversight.
+- **A failure is retried, recorded and logged, and all three arrived with the queue.**
+  It read *"there is no retry, no queue and no column recording that the attempt
+  happened"* until 2026-12-07. Now the job row holds the state and the attempt count,
+  pg-boss gives three attempts with a growing delay, and the handler logs before it
+  rethrows — the rethrow is what counts the attempt, the log is the only thing that puts
+  the failure in front of anyone watching the process, because **pg-boss emits no event
+  for a handler's rejection** (its two events are `error` and `warning`, and `error` is
+  its own faults). After the last attempt `category` stays `null` — the state every
+  ticket arrives in, which the list draws as an em dash.
+  - **That log line is not decoration, measured the day it was added**: the first
+    classification to fail after it existed failed because the `OPENAI_API_KEY` had been
+    invalidated, and the line is what said so. The job row's `output` carries the same
+    error, which is where to look when nobody was watching.
 - **`Output.choice` makes the enum the type, so the answer needs no narrowing.** The SDK
   constrains the model to a member of `TICKET_CATEGORIES` and **throws on anything
   else** (verified in the installed source: `!choiceOptions.includes(…)` →
@@ -1290,6 +1309,69 @@ answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
   dead port, so every webhook spec that creates a ticket also exercises this code and
   asserts that the answer, the row and the thread are all unaffected by the classifier
   failing. 39 webhook specs pass with `[classify]` errors in the log.
+
+## Job queue (pg-boss)
+
+`pg-boss` 12 since 2026-12-07, holding its own tables in a **`pgboss` schema** of the
+same database. One queue so far, `classify-ticket`, and the whole of why it exists is
+that a dangling promise dies with the process: the webhook used to answer `201` and then
+call the model with nothing recording that the work was owed, so a restart lost it
+silently and `category: null` could not be told apart from "the attempt failed".
+
+- **`src/queue.ts` is the shared layer, `src/tickets/classify-queue.ts` is the module's
+  half**, and the split follows the import rule in **Module layout**: shared code at
+  `src/` root may not import a module, so `queue.ts` knows nothing about classifying —
+  it owns the `PgBoss` instance and its `error` listener and nothing else.
+- **`createClassifyQueue()` and `workClassifyTicket()` are two exports, not one.**
+  `send` throws `PGBOSS_QUEUE_NOT_FOUND` when the queue does not exist while `work` does
+  not need it at all (read off the installed `manager.js`), so the lines the *webhook*
+  depends on may not live inside the function the *worker* needs — put them together and
+  moving the worker to its own process silently stops the queue being created.
+- **`createQueue` inserts `ON CONFLICT DO NOTHING`** (read off `pg_proc`), so it keeps
+  whatever an existing row holds and the options in the file become dead config from the
+  second boot onward. `updateQueue` runs straight after it, which is what makes that file
+  the source of truth — verified by watching `retry_limit` go 3 → 2 in `pgboss.queue`
+  across a restart.
+- **The options are `satisfies Parameters<typeof boss.createQueue>[1]`, and the type is
+  load-bearing.** Every property of that type is optional, so a bare `const` lets a
+  misspelled key compile and the policy silently falls back to pg-boss's default. Proven
+  both ways: `retryBackof` is `TS2561` naming the right spelling with `satisfies`, and
+  clean without it. Same lesson as `satisfies OpenAIResponsesProviderOptions` in
+  `model.ts`.
+  - **The two keys that gap can reach are `retryBackoff` and `expireInSeconds`**, whose
+    defaults are `false` and 900. `retryLimit: 2` and the `pgboss` schema name **are**
+    the defaults (`QUEUE_DEFAULTS` and `DEFAULT_SCHEMA` in the installed `plans.js`), so
+    they are written out for legibility rather than effect — and because `updateQueue`
+    writes them to the row, a future change to either default cannot move this queue's
+    spend without somebody editing this file. The bullet above named `retryLimit` as the
+    example until that was measured, which made it the one key the example could not
+    cover.
+- **`retryLimit` counts retries *after* the first attempt**, so `retryLimit: 2` is three
+  attempts in all — read off `types.d.ts` and the `WHEN retry_count < retry_limit` branch
+  in `plans.js`, after a comment here claimed `retryLimit: 3` was three. It matters
+  because every attempt is a **paid** model call on the one route whose spend nothing
+  bounds.
+- **`expireInSeconds` is the only thing that recovers a job whose worker was killed
+  while holding it.** pg-boss defaults it to 900; this queue sets 180, three times the
+  model call's own 60-second timeout.
+- **The job carries `{ ticketId }` and never the message**, so every attempt reads the
+  row as it stands rather than a snapshot taken before a retry that may be minutes old.
+  It is also what keeps the write idempotent beside `category: null` in the `WHERE`.
+- **`prisma/truncate.ts` empties the queue through `boss.deleteAllJobs()`**, not by
+  truncating the schema: two of the tables pg-boss owns are `version` and `queue`, and
+  emptying those leaves it believing it was never installed. It runs **before** the
+  `TRUNCATE`, because `RESTART IDENTITY` resets the ticket sequence and a stale job
+  carrying id 3 would come due against a different row 3. `deleteAllJobs()` with no queue
+  name truncates the base job table and answers `null`, so there is no count to report.
+- **It opens its own `pg` pool beside Prisma's** (pg-boss default max 10), so the
+  server's connection count to one database roughly doubles. Nothing has needed tuning;
+  the number to look at first is Postgres's `max_connections`.
+- **The connection string has one owner.** `db.ts` reads `DATABASE_URL`, throws when it
+  is absent, refuses a non-`*_test` database under `NODE_ENV=test`, and *then* exports
+  the value; `queue.ts` imports it. The first version re-read `process.env` with `db.ts`'s
+  error sentence and without its test guard, which left a second connection past the
+  second of the three guards the root `CLAUDE.md` describes and made "`db.ts` is evaluated
+  first" an invariant nothing stated.
 
 ## Error handling
 
@@ -1353,8 +1435,8 @@ answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
 - **Test DB:** `ticket_management_test` on the same server, configured by `.env.test`
   (gitignored; `.env.test.example` is committed). Only the Playwright run touches it.
   - `start:test` / `db:seed:test` use `node --env-file=.env.test`.
-  - `db:truncate:test` empties every table (the Playwright `globalSetup` calls it before
-    each run). It **refuses any database not named `*_test`** — the only thing separating
+  - `db:truncate:test` empties every table **and the job queue** (the Playwright
+    `globalSetup` calls it before each run). It **refuses any database not named `*_test`** — the only thing separating
     it from the dev data is which env file loaded, so the guard is not optional.
     `db:reset:test` is the heavier hammer: it drops and re-applies migrations, for when
     the schema itself is wrong.
@@ -1422,6 +1504,10 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   `polishReplySchema` in `tickets.routes.ts` — **not** by `polish-reply.ts`, which takes
   only the call options, so "all three AI modules" is the wrong way to describe it) — see **Module layout** for why
   the routers are separate files
+- `src/queue.ts` — the `PgBoss` instance and its `error` listener, nothing else (see
+  **Job queue (pg-boss)**); `src/tickets/classify-queue.ts` is the module half —
+  the queue's name and options, `enqueueClassifyTicket`, `createClassifyQueue` and the
+  worker
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret
   guard for the one caller that is not a person

@@ -1,4 +1,5 @@
 import prisma from "../src/db.ts";
+import { boss } from "../src/queue.ts";
 
 // Empties every table so a test run can start from a known state. Seeding is a
 // separate step (prisma/seed.ts) — this only deletes.
@@ -35,6 +36,13 @@ if (tables.length === 0) {
   );
 }
 
+// Jobs go before the TRUNCATE below, not after: a worker may be polling this
+// database while this runs, and RESTART IDENTITY would let a stale job carrying
+// id 3 come due against a different row 3.
+await boss.start();
+await boss.deleteAllJobs();
+await boss.stop();
+
 // One statement, so the foreign keys between user/session/account never force a
 // delete order. Identifiers come from pg_tables, not from user input.
 const quoted = tables.map((t) => `"${t.tablename}"`).join(", ");
@@ -42,5 +50,7 @@ await prisma.$executeRawUnsafe(
   `TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`,
 );
 
-console.log(`Truncated ${tables.length} tables in ${database}.`);
+console.log(
+  `Truncated ${tables.length} tables in ${database}, and emptied the job queue.`,
+);
 process.exit(0);
