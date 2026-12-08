@@ -9,7 +9,7 @@ resolve tickets; admins additionally manage agent accounts and roles. Monorepo v
 [`server/CLAUDE.md`](server/CLAUDE.md).** This file holds the shared, monorepo-level rules.
 
 **This repo runs step 4 of the loop reduced — see [Practice mode](#practice-mode--what-this-repo-actually-runs).**
-It is practice and learning, never deployed, so seven things are deliberately skipped and
+It is practice and learning, never deployed, so eight things are deliberately skipped and
 one of them (a three-line **Status** entry) is contradicted by every long entry sitting
 below it. Read that section before step 4, not after. The pointer is up here because the
 section is 700 lines down and a rule nobody reaches is not a rule.
@@ -76,7 +76,7 @@ server enables CORS (client origin + credentials). Details in the workspace file
 - **Skills:** vendored as real files under `.claude/skills/` (committed). `.agents/` is gitignored; `skills-lock.json` is the source of truth.
 - **Secrets:** never commit. Use `.env` (gitignored) + `.env.example`, and expand env vars in configs (e.g. `.mcp.json`).
 - **Clean TypeScript is enforced** on every `.ts`/`.tsx` edit by a `PostToolUse` hook (`.claude/hooks/ts-check.sh`) that runs oxlint + `tsc` for the touched workspace and reports failures back. Rule sets live in the workspace files. This is the **objective** layer (deterministic, hard gate).
-- **Subjective clean-code** (naming, single-responsibility, abstraction, readability) — what the linter can't judge — is reviewed by the **`clean-code-reviewer` subagent**. Invoke it after writing a meaningful chunk of TS (a component / module / feature) or before a commit — **not** on every edit (a per-edit LLM review is slow and can loop). It's read-only; apply its findings yourself. The rules it works to — and any other reviewer works to — are in **Reviewing code here** below. `mattpocock-skills:code-review` is run beside it — **kept after a two-cycle trial, 2026-11-17** — and reviews on two axes ours has no concept of: whether a *documented standard was rewritten* to permit the change, and whether the change matches what was actually asked for. Ours reads only the TypeScript in a diff, so the `.md` files changed alongside it are that one's to check.
+- **Subjective clean-code** (naming, single-responsibility, abstraction, readability) — what the linter can't judge — is reviewed by the **`clean-code-reviewer` subagent**. Invoke it after writing a meaningful chunk of TS (a component / module / feature) or before a commit — **not** on every edit (a per-edit LLM review is slow and can loop). It's read-only; apply its findings yourself. The rules it works to — and any other reviewer works to — are in **Reviewing code here** below. `mattpocock-skills:code-review` is run beside it — **kept after a two-cycle trial, 2026-11-17, and since 2026-12-08 only when the user asks for it; see [Practice mode](#practice-mode--what-this-repo-actually-runs)** — and reviews on two axes ours has no concept of: whether a *documented standard was rewritten* to permit the change, and whether the change matches what was actually asked for. Ours reads only the TypeScript in a diff, so the `.md` files changed alongside it are that one's to check.
 - **Reusable setup kit:** generalizable governance/config (the clean-TS hook, reviewer agents, lint/tsconfig) is captured in `~/Desktop/Practice/_setup-kit/`. When a new reusable piece is built here — e.g. the **Playwright + testing-agent** testing layer (course lessons 16–20) — `cp` it into the kit's `templates/` and note it in the kit's README.
 
 ## Reviewing code here
@@ -922,15 +922,20 @@ by a few hours — and they are merged rather than pasted: *one phase per sessio
 > two workflows collide inside one project when it is. **A new project under `Practice/`
 > therefore starts with no workflow at all. Ask which one it should run.**
 >
-> **And what runs here is reduced, by agreement, not by drift.** Two reductions are
-> dated and scoped to the course being finished: **no tests are written**, and
-> **`security-reviewer` does not run**. Step 4 is therefore `clean-code-reviewer` (4a)
-> and `mattpocock-skills:code-review` (4c), there is no coverage summary, and the review
-> arrives in **two** pieces rather than three. The five numbered steps below are
+> **And what runs here is reduced, by agreement, not by drift.** Four reductions are
+> dated and scoped to the course being finished: **no tests are written** and
+> **`security-reviewer` does not run** (2026-12-05), then
+> **`mattpocock-skills:code-review` runs only when asked** and **4a no longer stops for
+> the user** (2026-12-08). So step 4 is **one reviewer, `clean-code-reviewer`, and no
+> stop**: it reads the implementation, Claude applies what it finds, and what reaches the
+> user is a report of what was fixed plus any finding that is genuinely a decision. There
+> is no coverage summary and no finding list to answer, so the review arrives in **one**
+> piece rather than three — the step 3 code list is the other thing the user still reads.
+> The five numbered steps below are
 > deliberately left whole anyway — they are the thing being tried out so it can be
 > lifted into the next project, and a reduction edited into them is a reduction that
 > travels. **Read [Practice mode](#practice-mode--what-this-repo-actually-runs) for all
-> seven reductions and what each one gives up.**
+> eight reductions and what each one gives up.**
 
 **Scoped to this repo on purpose.** This is one AI-coding workflow being tried, not a
 house standard — the next project is meant to try a different one. That is why it lives
@@ -1218,18 +1223,45 @@ from having forgotten the step.
   every writer has finished — the ordering inside step 4 is unchanged and still matters
   for the reason recorded there — start them and go on to the next lesson; read the
   findings on the way back. **Given up: nothing.** It is the same work, just not held in
-  front of a person. **What this does not reduce is the finding list** — the reviewers
-  run unattended, their findings are still written up, and they still wait, so the thing
-  read on the way back is that list with nothing fixed yet. **Since 2026-11-28 "go on to
-  the next lesson" means after 4a's finding list is sent**, not after the unit is
-  finished: 4b has not run, so the tests do not exist yet either.
-- **`mattpocock-skills:code-review` when the unit edited a `.md` file**, rather than
-  every unit. Both of its axes read prose — whether a documented standard was rewritten
-  to permit the change, and whether the change matches the approved plan — so a unit that
-  touched no `.md` and had no plan file gives it little to read. **Given up:** the case
-  where code drifted from a standard that nobody edited. `clean-code-reviewer` is **not**
-  reduced: it is the one that reads the TypeScript, and reading the code is the point of
-  the exercise.
+  front of a person. **This bullet read *"what this does not reduce is the finding list"*
+  until 2026-12-08**, when the bullet two below it reduced exactly that — so "go on to
+  the next lesson" now means *while* the reviewer runs rather than after its list is
+  sent, and what is read on the way back is a report of fixes already applied. The old
+  clause is recorded rather than deleted because it was the half that made this
+  reduction cost nothing, and it no longer does: see that bullet for what it costs now.
+- **`mattpocock-skills:code-review` does not run unless the user asks, from 2026-12-08
+  until the course is finished.** It read *"when the unit edited a `.md` file"* until
+  then, which was nearly every unit, since 4b edits docs — so the narrowing was no
+  narrowing at all. **What decided it is what it has actually found here, counted rather
+  than guessed: three findings in this repo, and all three were prose** — a stale
+  Known-gaps row, a **Status** paragraph claiming `UsersTable` was built on TanStack
+  Table before that work had been done, and a `CLAUDE.md` sentence claiming a spec
+  existed that did not. Each was worth having and **none of them was a defect in running
+  code**, which is the thing this repo is short of now that nobody writes tests.
+  **Given up:** the only reader of the `.md` files in a diff — so a standard rewritten to
+  permit a change, or a change that quietly misses what the plan asked for, is now caught
+  by nobody. That is the same class as all three findings above, so the honest reading is
+  that this reduction gives up the thing the reviewer is *good* at, for time. Ask for it
+  by name at a phase boundary, which is where a drifted standard is cheapest to find.
+  `clean-code-reviewer` is **not** reduced: it is the one that reads the TypeScript, and
+  it is now the only thing in the loop that reads code at all.
+
+- **4a does not stop for the user, from 2026-12-08 until the course is finished.** The
+  finding list is gone as a thing the user answers: `clean-code-reviewer` runs, **Claude
+  applies what is clear itself** — a bug, a false comment, something no gate can see —
+  and then reports **what was fixed and why**, bringing back only a finding that is
+  genuinely a decision (it changes the product, or the proposal is to record it in
+  **Known gaps** instead of fixing it). Those are 0–2 a unit in practice. The gates still
+  run again afterwards, because anything applied after a suite ran leaves the result on
+  screen stale.
+  **Given up, and it is a real cost rather than a formality: the user stops seeing what
+  he is deciding between the reviewer finishing and the commit.** That is the exact gap
+  he closed by asking for the finding list on 2026-11-28, when step 4 reported its fixes
+  as already applied and the only finding he was ever offered a say in was the one Claude
+  proposed *not* to fix. This reduction reopens it deliberately — the difference from
+  2026-11-28 is that the fixes are now **reported**, each with what was wrong and what
+  changed, rather than folded in silently. **If that report stops naming what it
+  changed, this reduction has failed and the stop goes back in.**
 
 - **A security-domain finding is recorded, not fixed.** Step 4 makes every security
   finding label itself a contract bug or security-domain. A contract bug is fixed the
@@ -1291,25 +1323,40 @@ from having forgotten the step.
   by this repo's own table. The 500s above were found by a reviewer that no longer runs,
   not made legal.
 
-**Deliberately not reduced:** the step 3 code list, the **step 4 finding list**, and the
-ordering of step 4. These are where the learning is — and the finding list is the one the
-user asked for by name on 2026-11-28, so a session that drops it in this mode's name has
-the reduction backwards.
-**This paragraph led with *"which tests a change needs (the table stands — an endpoint
-still gets an API spec)"* until 2026-12-05**, which the reduction above makes false. It
-was the load-bearing half of this list for a month, and recording that it was removed
-deliberately — rather than deleting the clause and leaving the list looking unchanged —
-is the whole reason this section states costs.
+**Deliberately not reduced:** the step 3 code list, and the ordering of step 4. The code
+list is where the learning is — it is the user reading his own diff, which no reviewer
+replaces.
+**This paragraph has now lost both of its other two clauses, and that is worth reading as
+a pattern rather than as two edits.** It led with *"which tests a change needs (the table
+stands — an endpoint still gets an API spec)"* until 2026-12-05, and it named the **step 4
+finding list** as not-reducible until 2026-12-08 — *"the finding list is the one the user
+asked for by name on 2026-11-28, so a session that drops it in this mode's name has the
+reduction backwards."* Both were load-bearing, and both were removed **by the user, out
+loud, with the cost written into the bullet that removed them**. Recording that — rather
+than deleting the clause and leaving the list looking unchanged — is the whole reason this
+section states costs. **What it means for a session reading this:** this paragraph is
+nearly empty now, so "deliberately not reduced" is no longer where the safety is. The
+safety is the step 3 list and the report named in the 4a bullet, and a session that drops
+*those* has the reduction backwards.
 
-**What step 4 collapses to, since two of its three reviewers are gone.** The numbered
-steps are untouched, as this section's first rule requires; what runs here is:
-**4a** — `clean-code-reviewer` over the implementation, read-only → the finding list →
-stop. **4b** — apply what the user decided, then any `CLAUDE.md` line this work made
-wrong, then run every gate again, including both existing suites. **No test-writing
-pass.** **4c** — `mattpocock-skills:code-review` when the unit edited a `.md` file, which
-is nearly every unit, since 4b edits docs. **The grouped coverage summary is gone with
-the tests**, so the review arrives in **two** pieces rather than three: the step 3 code
-list, and the finding list.
+**What step 4 collapses to, since two of its three reviewers are gone and the third no
+longer stops.** The numbered steps are untouched, as this section's first rule requires;
+what runs here is **one reader and no stop**:
+
+1. `clean-code-reviewer` over the implementation, read-only. The user is not waiting on
+   it — the turn that finishes the code already ended with the smoke path (step 2), so he
+   is driving that or watching the next video.
+2. Claude applies what it finds that is clear, fixes any `CLAUDE.md` line this work made
+   wrong, and runs every gate again, including both existing suites.
+3. Claude reports **what was fixed, with what was wrong and what changed**, plus any
+   finding that is genuinely the user's decision — product-affecting, or a proposal to
+   record it in **Known gaps** rather than fix it.
+
+**4b and 4c no longer name anything that runs here**, which is why they are not used
+above: 4b's test-writing pass is gone with the tests, and 4c's reviewer runs only when
+asked. **The grouped coverage summary is gone with the tests and the finding list is gone
+with the stop**, so the review arrives in **one** piece rather than three — the step 3
+code list, which the user asks for and reads himself.
 
 **There is no switch and nothing to type.** The mode is a property of the repo, not of a
 session: this file is loaded only by work inside `ticket-management/`, so these
