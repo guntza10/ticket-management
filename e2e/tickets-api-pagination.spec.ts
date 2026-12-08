@@ -2,7 +2,7 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 import { AGENT, signInViaApi } from "./support/auth";
 import {
   ALLOWED_TICKET_LIST_FIELDS,
-  createTicketWithSubject,
+  createOpenTicket,
   newSearchToken,
   readTicketPage,
   TICKETS_URL,
@@ -50,7 +50,7 @@ async function createNumberedTickets(request: APIRequestContext) {
     // give up — eleven posts landing in one millisecond leave the order to the
     // `id` tiebreaker instead of to time.
     // eslint-disable-next-line no-await-in-loop
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       `pagination-${padded}`,
       `${token} ticket ${padded}`,
@@ -194,7 +194,7 @@ test.describe("Tickets API — pagination", () => {
     // specs' rows being in the same database and failed the moment the file was
     // run by itself — which is also the rule e2e/README.md states: a spec may
     // depend on what it created and on the seed, never on another spec.
-    await createTicketWithSubject(
+    await createOpenTicket(
       request,
       "pagination-outsider",
       `outsider ${newSearchToken()}`,

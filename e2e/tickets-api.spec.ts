@@ -1,14 +1,12 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { ADMIN, AGENT, signInViaApi } from "./support/auth";
-import {
-  newInboundEmail,
-  sendEmailExpectingNewTicket,
-} from "./support/inbound-email";
+import { newInboundEmail } from "./support/inbound-email";
 // Moved to support/ on 2026-11-19, when tickets-api-filter.spec.ts became a
 // second caller. The allow-list is still hand-written there rather than read
 // off the server's own constant.
 import {
   ALLOWED_TICKET_LIST_FIELDS,
+  createOpenTicketFromEmail,
   readAllTickets,
   TICKETS_URL,
 } from "./support/tickets";
@@ -28,7 +26,7 @@ test.describe("Tickets API — who may read the list", () => {
   // test and the one below notice.
   test("GET /api/tickets answers an agent session", async ({ request }) => {
     const email = newInboundEmail("agent-reads");
-    const created = await sendEmailExpectingNewTicket(request, email);
+    const created = await createOpenTicketFromEmail(request, email);
 
     await signInViaApi(request, AGENT);
     const tickets = await readAllTickets(request);
@@ -41,7 +39,7 @@ test.describe("Tickets API — who may read the list", () => {
 
   test("GET /api/tickets answers an admin session", async ({ request }) => {
     const email = newInboundEmail("admin-reads");
-    const created = await sendEmailExpectingNewTicket(request, email);
+    const created = await createOpenTicketFromEmail(request, email);
 
     await signInViaApi(request, ADMIN);
     const tickets = await readAllTickets(request);
@@ -55,7 +53,7 @@ test.describe("Tickets API — what the list returns", () => {
     request,
   }) => {
     const email = newInboundEmail("field-set");
-    await sendEmailExpectingNewTicket(request, email);
+    await createOpenTicketFromEmail(request, email);
 
     await signInViaApi(request, AGENT);
     const tickets = await readAllTickets(request);
@@ -72,7 +70,7 @@ test.describe("Tickets API — what the list returns", () => {
   // that does not render it.
   test("no row carries the email body", async ({ request }) => {
     const email = newInboundEmail("no-body");
-    await sendEmailExpectingNewTicket(request, email);
+    await createOpenTicketFromEmail(request, email);
 
     await signInViaApi(request, AGENT);
     const tickets = await readAllTickets(request);
@@ -96,11 +94,11 @@ test.describe("Tickets API — what the list returns", () => {
   // against making it, because sorting by `status` or `category` leaves groups
   // of three values whose internal order Postgres never promised.
   test("lists a newer ticket before an older one", async ({ request }) => {
-    const older = await sendEmailExpectingNewTicket(
+    const older = await createOpenTicketFromEmail(
       request,
       newInboundEmail("older"),
     );
-    const newer = await sendEmailExpectingNewTicket(
+    const newer = await createOpenTicketFromEmail(
       request,
       newInboundEmail("newer"),
     );
@@ -123,11 +121,11 @@ test.describe("Tickets API — sorting the list", () => {
     // The token goes into both subjects, and since 2026-11-21 it is also what
     // the reads below filter by — see the comment on each.
     const run = crypto.randomUUID();
-    const first = await sendEmailExpectingNewTicket(request, {
+    const first = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("sort-subject-a"),
       subject: `AAA sorting ${run}`,
     });
-    const last = await sendEmailExpectingNewTicket(request, {
+    const last = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("sort-subject-z"),
       subject: `ZZZ sorting ${run}`,
     });
@@ -189,12 +187,12 @@ test.describe("Tickets API — sorting the list", () => {
   // red if ORDER_BY reached for `senderEmail` instead.
   test("sorts by sender name, not sender address", async ({ request }) => {
     const run = crypto.randomUUID();
-    const first = await sendEmailExpectingNewTicket(request, {
+    const first = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("sort-sender-a"),
       fromName: `AAA Sender ${run}`,
       from: `zzz-${run}@test.local`,
     });
-    const last = await sendEmailExpectingNewTicket(request, {
+    const last = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("sort-sender-z"),
       fromName: `ZZZ Sender ${run}`,
       from: `aaa-${run}@test.local`,
@@ -218,11 +216,11 @@ test.describe("Tickets API — sorting the list", () => {
   });
 
   test("sorts by createdAt ascending when asked", async ({ request }) => {
-    const older = await sendEmailExpectingNewTicket(
+    const older = await createOpenTicketFromEmail(
       request,
       newInboundEmail("sort-oldest"),
     );
-    const newer = await sendEmailExpectingNewTicket(
+    const newer = await createOpenTicketFromEmail(
       request,
       newInboundEmail("sort-newest"),
     );
@@ -243,7 +241,7 @@ test.describe("Tickets API — sorting the list", () => {
   // and the matching test goes red on a 400, which is worth having.
   for (const sortBy of ["status", "category"]) {
     test(`accepts ${sortBy} as a sort column`, async ({ request }) => {
-      await sendEmailExpectingNewTicket(request, newInboundEmail(`sort-${sortBy}`));
+      await createOpenTicketFromEmail(request, newInboundEmail(`sort-${sortBy}`));
 
       await signInViaApi(request, AGENT);
       const tickets = await readAllTickets(request, { sortBy, sortOrder: "asc" });
@@ -260,7 +258,7 @@ test.describe("Tickets API — sorting the list", () => {
   test("a sorted answer carries the same fields as an unsorted one", async ({
     request,
   }) => {
-    await sendEmailExpectingNewTicket(request, newInboundEmail("sorted-fields"));
+    await createOpenTicketFromEmail(request, newInboundEmail("sorted-fields"));
 
     await signInViaApi(request, AGENT);
     const tickets = await readAllTickets(request, {

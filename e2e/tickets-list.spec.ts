@@ -4,6 +4,7 @@ import {
   newInboundEmail,
   sendEmailExpectingNewTicket,
 } from "./support/inbound-email";
+import { openTicket } from "./support/tickets";
 
 /**
  * The row the seeded ticket renders into, found by its subject — which
@@ -55,7 +56,7 @@ test.describe("Ticket list", () => {
     request,
   }) => {
     const email = newInboundEmail("ui-list");
-    await sendEmailExpectingNewTicket(request, email);
+    await openTicket(await sendEmailExpectingNewTicket(request, email));
 
     await signIn(page, AGENT);
 
@@ -94,7 +95,7 @@ test.describe("Ticket list", () => {
 
   test("keeps a ticket's body off the list page", async ({ page, request }) => {
     const email = newInboundEmail("ui-body");
-    await sendEmailExpectingNewTicket(request, email);
+    await openTicket(await sendEmailExpectingNewTicket(request, email));
 
     await signIn(page, AGENT);
     // Straight to a filtered URL rather than typing, because this test is not
@@ -115,7 +116,7 @@ test.describe("Ticket list", () => {
 
   test("lets an admin open the list too", async ({ page, request }) => {
     const email = newInboundEmail("ui-admin");
-    await sendEmailExpectingNewTicket(request, email);
+    await openTicket(await sendEmailExpectingNewTicket(request, email));
 
     await signIn(page, ADMIN);
 

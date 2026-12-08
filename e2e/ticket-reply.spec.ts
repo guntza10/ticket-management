@@ -6,6 +6,7 @@ import {
   sendEmailExpectingNewTicket,
   type TicketResponse,
 } from "./support/inbound-email";
+import { createOpenTicketFromEmail } from "./support/tickets";
 
 /**
  * The Conversation card on `/tickets/:id` in a real browser: posting a reply,
@@ -117,10 +118,13 @@ async function openFreshTicket(
   request: APIRequestContext,
   label: string,
 ): Promise<TicketResponse> {
-  const ticket = await sendEmailExpectingNewTicket(
-    request,
-    newInboundEmail(label),
-  );
+  // **Opened, not merely created** (2026-12-08): a delivery lands in `new` and
+  // the auto-resolve worker moves it to `processing`, so a freshly created
+  // ticket's Status row draws a badge and a "the assistant is answering this"
+  // line instead of the dropdown — and the dropdown is what the status test
+  // below reads. `createOpenTicketFromEmail` in `support/tickets.ts` says why
+  // that `PATCH` also ends the worker's claim rather than racing its retries.
+  const ticket = await createOpenTicketFromEmail(request, newInboundEmail(label));
 
   await page.goto(`/tickets/${ticket.id}`);
   await expect(replyBox(page)).toBeVisible();
@@ -252,8 +256,8 @@ test.describe("Ticket detail — the conversation", () => {
   }) => {
     await openFreshTicket(page, request, "reply-status");
 
-    // The webhook writes `open` on every ticket, so this is the state each one
-    // starts in — asserted first so the two assertions after the post are
+    // The fixture above opened this ticket, so this is the state it is in
+    // before the post — asserted first so the two assertions after it are
     // about something having *stayed* the same.
     await expect(page.getByRole("combobox", { name: "Status" })).toHaveText(
       "Open",

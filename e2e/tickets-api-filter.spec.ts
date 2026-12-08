@@ -1,15 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { AGENT, signInViaApi } from "./support/auth";
-import {
-  newInboundEmail,
-  sendEmailExpectingNewTicket,
-} from "./support/inbound-email";
+import { newInboundEmail } from "./support/inbound-email";
 import {
   ALLOWED_TICKET_LIST_FIELDS,
-  createTicketWithSubject,
+  createOpenTicket,
+  createOpenTicketFromEmail,
   newSearchToken,
-  readTicketIds,
   readAllTickets,
+  readTicketIds,
   TICKETS_URL,
 } from "./support/tickets";
 
@@ -45,7 +43,7 @@ test.describe("Tickets API — filtering by status", () => {
   // yet, so "a ticket is returned when its status matches" is the only
   // positive case reachable from here.
   test("returns a ticket whose status matches", async ({ request }) => {
-    const ticket = await sendEmailExpectingNewTicket(
+    const ticket = await createOpenTicketFromEmail(
       request,
       newInboundEmail("filter-status-open"),
     );
@@ -68,7 +66,7 @@ test.describe("Tickets API — filtering by status", () => {
   test("leaves out a ticket whose status does not match", async ({
     request,
   }) => {
-    const ticket = await sendEmailExpectingNewTicket(
+    const ticket = await createOpenTicketFromEmail(
       request,
       newInboundEmail("filter-status-resolved"),
     );
@@ -95,7 +93,7 @@ test.describe("Tickets API — filtering by category", () => {
   // What *is* provable is that asking for a category does not hand back the
   // uncategorised rows, which is the mistake a missing filter makes.
   test("leaves out a ticket that has no category", async ({ request }) => {
-    const ticket = await sendEmailExpectingNewTicket(
+    const ticket = await createOpenTicketFromEmail(
       request,
       newInboundEmail("filter-category"),
     );
@@ -117,7 +115,7 @@ test.describe("Tickets API — filtering by category", () => {
 test.describe("Tickets API — searching the list", () => {
   test("finds a ticket by a word in its subject", async ({ request }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "search-subject",
       `Printer jam ${token}`,
@@ -132,7 +130,7 @@ test.describe("Tickets API — searching the list", () => {
 
   test("finds a ticket by its sender's name", async ({ request }) => {
     const token = newSearchToken();
-    const ticket = await sendEmailExpectingNewTicket(request, {
+    const ticket = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("search-sender-name"),
       fromName: `Ana ${token}`,
     });
@@ -148,7 +146,7 @@ test.describe("Tickets API — searching the list", () => {
   // list shows the address under the name, so a person reading it will type it.
   test("finds a ticket by its sender's address", async ({ request }) => {
     const token = newSearchToken();
-    const ticket = await sendEmailExpectingNewTicket(request, {
+    const ticket = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("search-sender-email"),
       from: `${token}@test.local`,
     });
@@ -170,16 +168,16 @@ test.describe("Tickets API — searching the list", () => {
   // string rather than the same one.
   test("ignores case in all three columns", async ({ request }) => {
     const token = newSearchToken();
-    const inSubject = await createTicketWithSubject(
+    const inSubject = await createOpenTicket(
       request,
       "case-subject",
       `Shouting ${token}`,
     );
-    const inName = await sendEmailExpectingNewTicket(request, {
+    const inName = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("case-name"),
       fromName: `Bea ${token}`,
     });
-    const inEmail = await sendEmailExpectingNewTicket(request, {
+    const inEmail = await createOpenTicketFromEmail(request, {
       ...newInboundEmail("case-email"),
       from: `${token}@test.local`,
     });
@@ -200,7 +198,7 @@ test.describe("Tickets API — searching the list", () => {
   test("answers nothing when the term matches no ticket", async ({
     request,
   }) => {
-    await sendEmailExpectingNewTicket(request, newInboundEmail("search-miss"));
+    await createOpenTicketFromEmail(request, newInboundEmail("search-miss"));
 
     await signInViaApi(request, AGENT);
 
@@ -223,14 +221,14 @@ test.describe("Tickets API — searching the list", () => {
 test.describe("Tickets API — wildcards in a search term", () => {
   test("treats % as a literal percent sign", async ({ request }) => {
     const token = newSearchToken();
-    const literal = await createTicketWithSubject(
+    const literal = await createOpenTicket(
       request,
       "wildcard-percent",
       `${token} 50% off`,
     );
     // Unescaped, `%50% off%` reads as "50", then anything, then " off" — which
     // this subject satisfies.
-    const control = await createTicketWithSubject(
+    const control = await createOpenTicket(
       request,
       "wildcard-percent-control",
       `${token} 5000 off`,
@@ -245,13 +243,13 @@ test.describe("Tickets API — wildcards in a search term", () => {
 
   test("treats _ as a literal underscore", async ({ request }) => {
     const token = newSearchToken();
-    const literal = await createTicketWithSubject(
+    const literal = await createOpenTicket(
       request,
       "wildcard-underscore",
       `${token} a_b`,
     );
     // Unescaped, `_` matches exactly one character of any kind.
-    const control = await createTicketWithSubject(
+    const control = await createOpenTicket(
       request,
       "wildcard-underscore-control",
       `${token} axb`,
@@ -270,14 +268,14 @@ test.describe("Tickets API — wildcards in a search term", () => {
   // backslash rather than a weaker copy of the two above.
   test("treats a backslash as a literal backslash", async ({ request }) => {
     const token = newSearchToken();
-    const literal = await createTicketWithSubject(
+    const literal = await createOpenTicket(
       request,
       "wildcard-backslash",
       `${token} a\\b`,
     );
     // Unescaped, the pattern `a\b` means a literal "b" after an "a" — so this
     // row matches and the one above does not.
-    const control = await createTicketWithSubject(
+    const control = await createOpenTicket(
       request,
       "wildcard-backslash-control",
       `${token} ab`,
@@ -297,7 +295,7 @@ test.describe("Tickets API — filters combine", () => {
   // because the search half still matches.
   test("narrows by search and status together", async ({ request }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "combine",
       `Combined ${token}`,
@@ -348,7 +346,7 @@ test.describe("Tickets API — what filtering refuses and accepts", () => {
 
   for (const { name, label, search } of BLANK_SEARCHES) {
     test(`treats ${name} as no search at all`, async ({ request }) => {
-      const ticket = await sendEmailExpectingNewTicket(
+      const ticket = await createOpenTicketFromEmail(
         request,
         newInboundEmail(label),
       );
@@ -419,7 +417,7 @@ test.describe("Tickets API — what filtering refuses and accepts", () => {
     request,
   }) => {
     const token = newSearchToken();
-    await createTicketWithSubject(request, "filter-fields", `Fields ${token}`);
+    await createOpenTicket(request, "filter-fields", `Fields ${token}`);
 
     await signInViaApi(request, AGENT);
     const tickets = await readAllTickets(request, {

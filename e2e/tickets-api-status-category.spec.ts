@@ -6,6 +6,7 @@ import {
 } from "./support/inbound-email";
 import {
   ALLOWED_TICKET_DETAIL_FIELDS,
+  createOpenTicketFromEmail,
   patchTicket,
   readTicket,
 } from "./support/tickets";
@@ -31,7 +32,10 @@ import {
 
 test.describe("Update API — who may change a status or a category", () => {
   test("is 401 without a session", async ({ request }) => {
-    const created = await sendEmailExpectingNewTicket(
+    // Opened first, so that reading `open` back below says the refused
+    // `PATCH` wrote nothing — rather than saying the auto-resolve worker had
+    // not reached this row yet, which is what `new` would have left ambiguous.
+    const created = await createOpenTicketFromEmail(
       request,
       newInboundEmail("update-401"),
     );

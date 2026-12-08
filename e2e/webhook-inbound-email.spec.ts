@@ -204,7 +204,7 @@ test.describe("Inbound email webhook — validation", () => {
 });
 
 test.describe("Inbound email webhook — creating a ticket", () => {
-  test("stores the email as an open, uncategorised, unassigned ticket", async ({
+  test("stores the email as a new, uncategorised, unassigned ticket", async ({
     request,
   }) => {
     const email = newInboundEmail("create");
@@ -225,7 +225,11 @@ test.describe("Inbound email webhook — creating a ticket", () => {
     // The three fields the body cannot set. status comes from the column
     // default, and category/assignedToId stay null — uncategorised, and in the
     // shared pool.
-    expect(ticket.status).toBe("open");
+    // `new`, not `open`: a delivery owes a model call before anybody sees it.
+    // The auto-resolve worker moves the row on to `open` or `resolved`, and
+    // this is the answer the webhook gives before any of that has run — which
+    // is why it is asserted on the response rather than read back.
+    expect(ticket.status).toBe("new");
     expect(ticket.category).toBeNull();
     expect(ticket.assignedToId).toBeNull();
   });
@@ -288,7 +292,11 @@ test.describe("Inbound email webhook — creating a ticket", () => {
       assignedToId: "someone",
     });
 
-    expect(ticket.status).toBe("open");
+    // `new`, not `open`: a delivery owes a model call before anybody sees it.
+    // The auto-resolve worker moves the row on to `open` or `resolved`, and
+    // this is the answer the webhook gives before any of that has run — which
+    // is why it is asserted on the response rather than read back.
+    expect(ticket.status).toBe("new");
     expect(ticket.category).toBeNull();
     expect(ticket.assignedToId).toBeNull();
   });

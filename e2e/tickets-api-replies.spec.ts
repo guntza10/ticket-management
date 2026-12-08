@@ -10,6 +10,7 @@ import {
   ALLOWED_REPLY_FIELDS,
   ALLOWED_TICKET_DETAIL_FIELDS,
   assignTicket,
+  createOpenTicketFromEmail,
   postReply,
   readAllReplies,
   readReplies,
@@ -329,10 +330,11 @@ test.describe("Reply API — posting one", () => {
   test("leaves the ticket's status and updatedAt alone", async ({
     request,
   }) => {
-    const ticket = await sendEmailExpectingNewTicket(
-      request,
-      newInboundEmail("reply-post-untouched"),
-    );
+    // Opened first, which is what makes "unchanged" measurable: a ticket in
+    // `new` is one the auto-resolve worker is still writing to, so `updatedAt`
+    // would move for a reason that is not the reply.
+    const email = newInboundEmail("reply-post-untouched");
+    const ticket = await createOpenTicketFromEmail(request, email);
 
     await signInViaApi(request, AGENT);
     const before = await readTicket(request, ticket.id);

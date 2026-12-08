@@ -4,6 +4,7 @@ import {
   newInboundEmail,
   sendEmailExpectingNewTicket,
 } from "./support/inbound-email";
+import { openTicket } from "./support/tickets";
 
 /**
  * The toolbar on `/tickets` in a real browser: the search box, the two
@@ -33,16 +34,27 @@ function filterToken() {
   return crypto.randomUUID();
 }
 
-/** A ticket whose subject is exactly what the caller asks for. */
-function createTicket(
+/**
+ * A ticket whose subject is exactly what the caller asks for, in a state this
+ * page will show.
+ *
+ * **It opens the ticket as well as creating it** (2026-12-08): a delivery lands
+ * in `new`, the auto-resolve worker moves it to `processing`, and the list hides
+ * both — so a row that was only created never reaches this table. `openTicket`
+ * in `support/tickets.ts` carries the reasoning, including why that `PATCH` also
+ * ends the worker's claim on the row instead of racing its retries.
+ */
+async function createTicket(
   request: APIRequestContext,
   label: string,
   subject: string,
 ) {
-  return sendEmailExpectingNewTicket(request, {
-    ...newInboundEmail(label),
-    subject,
-  });
+  return openTicket(
+    await sendEmailExpectingNewTicket(request, {
+      ...newInboundEmail(label),
+      subject,
+    }),
+  );
 }
 
 /** The row a ticket renders into, found by its subject rather than by position. */

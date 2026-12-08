@@ -1,6 +1,14 @@
-import { expect, type APIRequestContext } from "@playwright/test";
-import { API_URL } from "./auth";
-import { newInboundEmail, sendEmailExpectingNewTicket } from "./inbound-email";
+import {
+  expect,
+  request as playwrightRequest,
+  type APIRequestContext,
+} from "@playwright/test";
+import { AGENT, API_URL, signInViaApi } from "./auth";
+import {
+  newInboundEmail,
+  sendEmailExpectingNewTicket,
+  type TicketResponse,
+} from "./inbound-email";
 
 export const TICKETS_URL = `${API_URL}/api/tickets`;
 
@@ -381,6 +389,110 @@ export function createTicketWithSubject(
     ...newInboundEmail(label),
     subject,
   });
+}
+
+/**
+ * An agent session of this helper's own, signed in once per worker.
+ *
+ * **It exists so `createOpenTicket` below needs nothing of its caller.** A
+ * webhook delivery needs no session and most specs sign in *after* creating
+ * their rows, so a helper that patched through the caller's context would have
+ * forced every one of them to reorder — against a PATCH that is setup rather
+ * than anything they assert.
+ *
+ * **Memoized rather than one context per call, and that is not a
+ * micro-optimisation.** Argon2 is deliberately slow and a flake already on
+ * record (root `CLAUDE.md`, Known gaps) points at several workers' sign-ins
+ * hashing at once; `tickets-api-pagination.spec.ts` creates eleven tickets in
+ * one test, so a context per ticket would add eleven hashes to a run that is
+ * already the suspect. One per worker process adds five to a whole run.
+ *
+ * Never disposed: a worker's teardown ends the process, and disposing it would
+ * mean tracking whether another test in the same file still wants it.
+ */
+let agentApiPromise: Promise<APIRequestContext> | null = null;
+
+function agentApi() {
+  agentApiPromise ??= (async () => {
+    const context = await playwrightRequest.newContext();
+    await signInViaApi(context, AGENT);
+    return context;
+  })();
+
+  return agentApiPromise;
+}
+
+/**
+ * A ticket the list will actually show.
+ *
+ * **Since 2026-12-08 a webhook delivery does not produce one.** A new ticket
+ * lands in `new`, the auto-resolve worker moves it to `processing`, and
+ * `GET /api/tickets` hides both — so a spec about sorting, filtering,
+ * pagination or opening a row from the list has to put its rows in a state a
+ * person would see them in. That is this helper: create, then
+ * `PATCH { status: "open" }`.
+ *
+ * **It also takes the ticket away from the worker**, which is what makes these
+ * specs deterministic rather than merely passing. The E2E run points
+ * `OPENAI_BASE_URL` at a dead port, so the worker fails three times and stamps
+ * `open` itself a few seconds later — a spec that waited for that would be
+ * racing a retry with backoff. `open` is outside the two statuses the worker's
+ * `WHERE` accepts, so this PATCH ends its claim on the row.
+ *
+ * Who it is **not** for: the webhook's own specs, which are about what a
+ * delivery answers, and the reply specs' `status` assertions, which are about
+ * what posting a reply leaves alone. Both want the row exactly as it arrived.
+ */
+export async function createOpenTicket(
+  request: APIRequestContext,
+  label: string,
+  subject: string,
+): Promise<TicketResponse> {
+  const ticket = await createTicketWithSubject(request, label, subject);
+
+  return openTicket(ticket);
+}
+
+/**
+ * The same thing for a caller that builds the email itself.
+ *
+ * Two creators, so two of these: `createOpenTicket` mirrors
+ * `createTicketWithSubject` and this one mirrors `sendEmailExpectingNewTicket`,
+ * with `openTicket` below as the half they share. Three names for one idea is
+ * worth it here because it keeps every call site a one-word change from what it
+ * said before — a `PATCH` that is setup should not restructure a spec.
+ */
+export async function createOpenTicketFromEmail(
+  request: APIRequestContext,
+  email: Parameters<typeof sendEmailExpectingNewTicket>[1],
+): Promise<TicketResponse> {
+  return openTicket(await sendEmailExpectingNewTicket(request, email));
+}
+
+/**
+ * Moves one already-created ticket to `open` and answers it as it now stands.
+ *
+ * Split from `createOpenTicket` for the callers that build the email
+ * themselves — a spec about searching by sender address needs that address to
+ * be its own, which `newInboundEmail` does not let it choose.
+ *
+ * The answer is the webhook's own object with `status` corrected rather than
+ * the PATCH's — those are two different answer shapes (`WEBHOOK_ANSWER_FIELDS`
+ * against `TICKET_DETAIL_FIELDS`), and a caller that received the detail shape
+ * here would quietly start depending on fields a delivery does not carry.
+ */
+export async function openTicket(
+  ticket: TicketResponse,
+): Promise<TicketResponse> {
+  const response = await (await agentApi()).patch(`${TICKETS_URL}/${ticket.id}`, {
+    data: { status: "open" },
+  });
+
+  // Asserted here so a failure lands on the line that broke rather than later
+  // on an empty list, which reads as the feature being wrong.
+  expect(response.status()).toBe(200);
+
+  return { ...ticket, status: "open" };
 }
 
 /** The ids of every row the list answers, in the order it answered them. */

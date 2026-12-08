@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { AGENT, signIn } from "./support/auth";
-import { createTicketWithSubject, newSearchToken } from "./support/tickets";
+import { createOpenTicket, newSearchToken } from "./support/tickets";
 import type { TicketResponse } from "./support/inbound-email";
 
 /**
@@ -133,7 +133,7 @@ test.describe("Ticket detail", () => {
     request,
   }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "detail-row",
       `Row click ${token}`,
@@ -159,7 +159,7 @@ test.describe("Ticket detail", () => {
     request,
   }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "detail-back",
       `Round trip ${token}`,
@@ -188,7 +188,7 @@ test.describe("Ticket detail", () => {
     request,
   }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "detail-sorted",
       `Sorted trip ${token}`,
@@ -221,7 +221,7 @@ test.describe("Ticket detail", () => {
     request,
   }) => {
     const token = newSearchToken();
-    const ticket = await createTicketWithSubject(
+    const ticket = await createOpenTicket(
       request,
       "detail-link",
       `Subject link ${token}`,

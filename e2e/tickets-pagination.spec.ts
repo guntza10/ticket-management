@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { AGENT, signIn } from "./support/auth";
-import { createTicketWithSubject, newSearchToken } from "./support/tickets";
+import { createOpenTicket, newSearchToken } from "./support/tickets";
 
 /**
  * The pagination footer on `/tickets` in a real browser: the four buttons, the
@@ -73,7 +73,7 @@ async function createNumberedTickets(request: APIRequestContext) {
     // is the whole point here: the order these are created in is what the
     // assertions below read.
     // eslint-disable-next-line no-await-in-loop
-    await createTicketWithSubject(
+    await createOpenTicket(
       request,
       `pagination-${number}`,
       subjectFor(token, number),

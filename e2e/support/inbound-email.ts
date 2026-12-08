@@ -117,7 +117,12 @@ export type TicketResponse = {
   body: string;
   bodyHtml: string | null;
   bodyHtmlSanitized: string | null;
-  status: "open" | "resolved" | "closed";
+  // Five members since 2026-12-08, and a delivery answers `new`: the
+  // auto-resolve worker owns `new` and `processing` and moves the row on.
+  // Spelled out rather than imported from `core/` for the reason
+  // ALLOWED_TICKET_FIELDS is — a spec that read the values under test could not
+  // notice the server using the wrong ones.
+  status: "new" | "processing" | "open" | "resolved" | "closed";
   category:
     | "general_question"
     | "technical_question"

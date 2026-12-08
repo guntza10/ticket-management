@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { AGENT, signIn } from "./support/auth";
-import { createTicketWithSubject, newSearchToken } from "./support/tickets";
+import { createOpenTicket, newSearchToken } from "./support/tickets";
 import type { TicketResponse } from "./support/inbound-email";
 
 /**
@@ -104,7 +104,7 @@ async function openFreshTicket(
   label: string,
 ): Promise<TicketResponse> {
   const token = newSearchToken();
-  const ticket = await createTicketWithSubject(
+  const ticket = await createOpenTicket(
     request,
     label,
     `Assign flow ${token}`,
