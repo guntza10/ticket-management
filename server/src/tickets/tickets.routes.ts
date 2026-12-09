@@ -7,8 +7,8 @@ import prisma from "../db.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { requireAuth } from "../require-auth.ts";
 import {
+  HUMAN_TICKET_STATUSES,
   TICKET_CATEGORIES,
-  TICKET_STATUSES,
   ticketListQuerySchema,
   type TicketSortField,
 } from "../../../core/schemas/tickets.ts";
@@ -180,7 +180,14 @@ router.get("/", async (req, res) => {
     // Written as plain properties rather than conditional spreads: Prisma
     // reads `undefined` as "this filter was not asked for", which is exactly
     // what an absent query parameter means.
-    status,
+    //
+    // **`status` is the one that does not get that treatment.** An absent
+    // `?status=` is not "no filter" here: it is the human half. A ticket the
+    // auto-resolve worker is still deciding about has no category yet, no
+    // answer yet, and may be resolved without a person seeing it — so the
+    // default narrows rather than widens. The cost of hiding them is named on
+    // `Ticket.status` in schema.prisma.
+    status: status ?? { in: [...HUMAN_TICKET_STATUSES] },
     category,
     OR: search ? searchFilter(search) : undefined,
   };
@@ -384,7 +391,9 @@ const updateTicketSchema = z
     // to be a member of a three-element array before it reaches Postgres, so
     // the byte that broke `assignedToId` cannot get past `z.enum`. The gap the
     // other field had was that *any* string parsed.
-    status: z.enum(TICKET_STATUSES).optional(),
+    // The human half only: writing `processing` by hand would claim work
+    // nobody is doing, and `new` would ask for a model call nothing will make.
+    status: z.enum(HUMAN_TICKET_STATUSES).optional(),
     category: z.enum(TICKET_CATEGORIES).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {

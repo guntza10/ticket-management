@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
+  HumanTicketStatus,
   TicketCategory,
-  TicketStatus,
 } from "../../../../../core/schemas/tickets.ts";
 import { ticketKeys } from "./query-key";
 
@@ -29,7 +29,9 @@ import { ticketKeys } from "./query-key";
  */
 export type TicketUpdate = {
   assignedToId?: string | null;
-  status?: TicketStatus;
+  // The human half, which `updateTicketSchema` validates against too — so a
+  // worker status is a `tsc` error here rather than a 400 in a browser.
+  status?: HumanTicketStatus;
   category?: TicketCategory | null;
 };
 

@@ -18,6 +18,12 @@ const statusVariant: Record<
   TicketStatus,
   "default" | "secondary" | "outline"
 > = {
+  // The two statuses the auto-resolve worker owns, sharing `closed`'s variant
+  // on purpose: neither state is one anybody has to act on, so only the word
+  // tells them apart. `default` would make a row the list does not even show
+  // look like the most urgent thing on the page.
+  new: "outline",
+  processing: "outline",
   open: "default",
   resolved: "secondary",
   closed: "outline",

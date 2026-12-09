@@ -4,6 +4,20 @@ import TicketSummaryPanel from "./TicketSummaryPanel";
 import { senderTypeLabel } from "../labels";
 
 /**
+ * Who a line is from, or `null` when nobody wrote it: a customer's name comes
+ * off the ticket, and a `system` reply has no writer to name at all.
+ *
+ * Early returns rather than a ternary chain, because each case narrows `reply`
+ * differently — the union in `api/get-replies.ts` is what makes
+ * `reply.author.name` legal on the first branch only.
+ */
+function writerName(reply: Reply, customerName: string) {
+  if (reply.senderType === "agent") return reply.author.name;
+  if (reply.senderType === "customer") return customerName;
+  return null;
+}
+
+/**
  * One message on the thread.
  *
  * **A local, non-exported component rather than its own file**, which is the
@@ -39,11 +53,8 @@ function ReplyItem({
   reply: Reply;
   customerName: string;
 }) {
-  // A customer reply has no author row to name, so its name comes from the
-  // ticket — which lives in a different query, and is why `senderName` is a
-  // prop. The narrowing is what makes `reply.author.name` legal: the union in
-  // `api/get-replies.ts` pairs `senderType: "agent"` with a non-null author.
-  const name = reply.senderType === "agent" ? reply.author.name : customerName;
+  const name = writerName(reply, customerName);
+  const side = senderTypeLabel[reply.senderType];
 
   return (
     // Layout and sizing only, per the shadcn rule. The customer side gets a
@@ -54,7 +65,7 @@ function ReplyItem({
       className={reply.senderType === "customer" ? "border-l-2 pl-3" : "pl-3"}
     >
       <p className="text-muted-foreground text-xs">
-        {name} · {senderTypeLabel[reply.senderType]} ·{" "}
+        {name === null ? side : `${name} · ${side}`} ·{" "}
         {new Date(reply.createdAt).toLocaleString()}
       </p>
       {/* `whitespace-pre-wrap` for the reason `TicketBody`'s plain-text

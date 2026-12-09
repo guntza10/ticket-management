@@ -524,7 +524,16 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   because the detail page became a second caller of what `columns.tsx` used to own, the
   fourth because it holds the rule that only `bodyHtmlSanitized` is ever rendered —
   plus `AssigneeSelect` since 2026-11-24, which is the feature's **first component that
-  writes**, and `StatusAndCategorySelects.tsx` since 2026-11-26 — **the one file here
+  writes** (and since 2026-12-08 `StatusSelect` has a branch that **does not** write:
+  when the status is `new` or `processing` it draws a `StatusBadge` and a sentence
+  instead of the dropdown, because those two belong to the auto-resolve worker and
+  `PATCH /api/tickets/:id` refuses them. The branch is there rather than passing three
+  options and living with it, because Radix renders a **blank** trigger for a `value`
+  with no matching item — which reads as "nobody has set a status", the exact misreading
+  `AssigneeSelect`'s deleted `withCurrentAssignee` once existed to avoid. The lesson
+  recorded then was to ask whether the state can simply not exist; here it can and does,
+  for the seconds the model takes, so the answer is to render what is true),
+  and `StatusAndCategorySelects.tsx` since 2026-11-26 — **the one file here
   that exports two components**, because the two dropdowns it holds are the same markup
   twice and a third, unexported `TicketFieldSelect` is what removes the copy. Same shape
   and same reasoning as `FilterSelect` inside `TicketsFilters.tsx`; the file is named for
@@ -572,7 +581,12 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   immediately. It is cheap to reverse by hand — every one of the three can be set back,
   including `category` to Unclassified — which is why no dialog was added.
   - **`features/tickets/labels.ts` is the one thing at a feature's root** (2026-11-19),
-    holding `statusLabel` and `categoryLabel`. They were in `columns.tsx` until the
+    holding `statusLabel`, `categoryLabel` and `senderTypeLabel`. **Two of the three grew
+    on 2026-12-08** — `statusLabel` got `New` and `Processing`, `senderTypeLabel` got
+    `AI Assistant` — and which array each map is keyed by is the thing to get right:
+    `statusLabel` and `StatusBadge` are keyed by `TicketStatus`, **the full five**,
+    because the detail page draws whatever the row holds including the two no control can
+    set. The human half is for the controls, not for the words. They were in `columns.tsx` until the
     filter dropdowns became a second reader of the same words: a copy beside the dropdown
     is a thing that must agree with the table and nothing would say when it stopped —
     rename a category and the two would disagree about one ticket. Neither consumer owns
@@ -815,8 +829,17 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     agrees; `tickets-api-replies.spec.ts` asserts it in both directions.
     `SenderType` is hand-written there rather than shared from `core/`, unlike
     `TicketStatus`: the enum has no reader on each side of the wire, because the server
-    writes the two literals and never accepts one — `createReplySchema` leaves the key
+    writes the literals and never accepts one — `createReplySchema` leaves the key
     out and zod strips it.
+    **It gained a third member on 2026-12-08 and the union gained a third branch** —
+    `{ senderType: "system"; author: null }`, the auto-resolve worker's reply. The
+    alternative was writing those as `agent` with a null author, which was refused
+    precisely because it would have widened the agent branch until
+    `author?.name ?? "Agent"` is spellable again — the fallback this union exists to
+    forbid. Note the two nulls mean different things: a customer has no `user` row,
+    a `system` reply had no writer. `ReplyThread`'s `writerName()` returns `null` for the
+    third case and the line then reads `AI Assistant · <time>`, with no name, because
+    `senderTypeLabel.system` already supplies the only word there is.
   - **Three components call it and each calls the hook itself**, so each holds its own
     mutation state. That is what lets a failed status write report itself without greying
     out the category dropdown beside it, and it is why there is no shared instance passed

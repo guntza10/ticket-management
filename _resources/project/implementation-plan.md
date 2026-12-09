@@ -140,13 +140,33 @@ unfinished half named on the line itself
       root `CLAUDE.md` carries it
 - [ ] Implement AI summary endpoint (generate ticket summary)
 - [ ] Implement AI suggested reply endpoint
-- [ ] Build knowledge base structure and seed with initial content
+- [~] Build knowledge base structure and seed with initial content — **half done
+      2026-12-08, and the half that landed is the content**: `server/knowledge-base.md`
+      is committed and the auto-resolve worker reads it at module load. There is no
+      *structure* in the sense this line meant — no table, no rows, nothing searchable,
+      and no way to edit it but a commit. Phase 7's "Knowledge base management UI" is
+      still the whole of what is owed, and it needs the table this line asks for first
 - [ ] Integrate AI features into ticket detail page UI
 
 > **[ours]** Add a human gate: the agent reviews/edits the AI draft and approves
 > before sending. Model picks — MVP uses `claude-opus-4-8` for all jobs; later
 > optimize classify/summarize → `claude-haiku-4-5`, keep reply drafting on
 > Sonnet/Opus.
+>
+> **The human gate has one exception since 2026-12-08, and it was not a drift —
+> auto-resolve is the feature that sends with nobody reading first.** The gate still
+> holds for every *draft*: the Polish button rewrites what an agent typed and leaves it
+> in the box above a Post button, which is this note working as written. Auto-resolve is
+> a different shape — it answers a brand-new ticket from `server/knowledge-base.md` and
+> posts the answer as a `system` reply, so there is no draft and no approval. What stands
+> in for the person is §10 of that file, the escalation rules: anything it names (a
+> refund outside 30 days, a chargeback, a legal threat, account security) makes the model
+> answer nothing and leave the ticket `open` for a human, as does a question the file
+> does not cover. **That is a weaker gate than a person and worth naming as such**: a
+> model deciding it may answer is not a person deciding it. Recorded here rather than
+> quietly deleted, because the note was a real decision and this is a real exception to
+> it. The model picks never happened either — every call in the repo is `gpt-5-nano`
+> through the Vercel AI SDK, which the course chose.
 
 ## Phase 6 — Email Integration 🟢
 

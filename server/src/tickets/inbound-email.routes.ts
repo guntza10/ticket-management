@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../db.ts";
+import { enqueueAutoResolveTicket } from "./auto-resolve-queue.ts";
 import { enqueueClassifyTicket } from "./classify-queue.ts";
 import { sanitizeBodyHtml } from "./sanitize-body-html.ts";
 import { requireWebhookSecret } from "../require-webhook-secret.ts";
@@ -102,6 +103,10 @@ const inboundEmailSchema = z.object({
     .optional(),
 });
 
+// The statuses a follow-up may be appended to: every one that is not an ending.
+// `resolved` and `closed` are deliberately out — see the duplicate guard below.
+const THREADABLE_STATUSES = ["new", "processing", "open"] as const;
+
 // What a mail client puts in front of a subject when a person replies or
 // forwards. No /g flag, so .test() carries no lastIndex between calls.
 const REPLY_PREFIX = /^(Re:\s*|Fwd:\s*)+/i;
@@ -150,11 +155,17 @@ router.post("/", async (req, res) => {
     const existingTicket = await prisma.ticket.findFirst({
       where: {
         senderEmail: email.from,
-        // Only an open ticket is joined. A reply to one already resolved or
-        // closed starts a new ticket instead of reopening it, because reopening
-        // is a product decision nobody has made yet — it is deferred in
-        // _resources/project/requirements.md.
-        status: "open",
+        // Only a ticket nobody has finished with is joined. A reply to one
+        // already resolved or closed starts a new ticket instead of reopening
+        // it, because reopening is a product decision nobody has made yet — it
+        // is deferred in _resources/project/requirements.md.
+        //
+        // **Not just `open`**: a follow-up landing in the seconds the
+        // auto-resolve worker takes would otherwise be a *second ticket* about
+        // the same conversation, which is the thing `subjectNormalized` exists
+        // to prevent, arriving through a race rather than through a subject.
+        // The wrinkle that buys is in **Tickets (inbound email)**.
+        status: { in: [...THREADABLE_STATUSES] },
         // Plain equality against the normalised column. Never `subject` with
         // `mode: "insensitive"` — that compiles to ILIKE and hands the caller a
         // wildcard. See schema.prisma.
@@ -229,13 +240,32 @@ router.post("/", async (req, res) => {
     select: WEBHOOK_ANSWER_FIELDS,
   });
 
-  // Before the answer, because writing a job row costs a round trip rather than
-  // the seconds a model takes. Logged rather than answered: the ticket above is
-  // committed, and a 500 over a stored ticket is a delivery a provider sends again.
+  // Both before the answer, because writing a job row costs a round trip
+  // rather than the seconds a model takes. Logged rather than answered: the
+  // ticket above is committed, and a 500 over a stored ticket is a delivery a
+  // provider sends again.
+  //
+  // **Two queues and therefore two `try`s, not one.** They answer different
+  // questions about the same ticket and neither needs the other's result, so a
+  // queue write that fails must not take the other job with it — one `try`
+  // around both `await`s would mean a failed classify enqueue leaves the ticket
+  // with nothing to answer it either. Each log prefix matches its own worker's.
+  //
+  // **Only a newly created ticket gets either job**, which is why both calls
+  // are down here rather than beside the threading branch above: that ticket
+  // was classified and answered when it arrived, and a customer's "any update
+  // on this?" is the worst text in the thread to judge a category by or to
+  // answer from the knowledge base.
   try {
     await enqueueClassifyTicket(ticket.id);
   } catch (err) {
     console.error("[classify] enqueue", ticket.id, err);
+  }
+
+  try {
+    await enqueueAutoResolveTicket(ticket.id);
+  } catch (err) {
+    console.error("[auto-resolve] enqueue", ticket.id, err);
   }
 
   res.status(201).json({ ticket });

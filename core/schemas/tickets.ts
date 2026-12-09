@@ -52,7 +52,32 @@ export type TicketSortField = (typeof TICKET_SORT_FIELDS)[number];
 // Member order is the declaration order in the Postgres enum, which is also the
 // order `?sortBy=status` returns rows in — a native enum sorts by declaration,
 // not alphabetically.
-export const TICKET_STATUSES = ["open", "resolved", "closed"] as const;
+/**
+ * The auto-resolve worker's own states: it owns a ticket while it holds one of
+ * these, and writes one of the three below when it is done.
+ */
+export const WORKER_TICKET_STATUSES = ["new", "processing"] as const;
+
+export type WorkerTicketStatus = (typeof WORKER_TICKET_STATUSES)[number];
+
+/**
+ * The statuses a **person** may put a ticket in, and the only ones
+ * `GET /api/tickets` shows. `HUMAN_`, not `AGENT_`: `role` here is
+ * `agent | admin` and an admin writes these too.
+ */
+export const HUMAN_TICKET_STATUSES = ["open", "resolved", "closed"] as const;
+
+export type HumanTicketStatus = (typeof HUMAN_TICKET_STATUSES)[number];
+
+/**
+ * Every status a ticket can hold — **built from the two halves above so a new
+ * member cannot be added without being put on one side.** Worker-first,
+ * because the declaration order is the order `?sortBy=status` returns.
+ */
+export const TICKET_STATUSES = [
+  ...WORKER_TICKET_STATUSES,
+  ...HUMAN_TICKET_STATUSES,
+] as const;
 
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
@@ -150,7 +175,9 @@ export const ticketListQuerySchema = pageQuerySchema.extend({
     })
     .transform((value) => (value === "" ? undefined : value))
     .optional(),
-  status: z.enum(TICKET_STATUSES).optional(),
+  // The human half, not every status: the list hides the worker's two, so a
+  // filter for one of them could only ever answer an empty page.
+  status: z.enum(HUMAN_TICKET_STATUSES).optional(),
   category: z.enum(TICKET_CATEGORIES).optional(),
 });
 

@@ -30,6 +30,11 @@ import type {
  * `invalid_body` versus the messages in `core/schemas/users.ts`.
  */
 export const statusLabel: Record<TicketStatus, string> = {
+  // Keyed over `TICKET_STATUSES`, what a ticket can *hold* — not over the
+  // human half, which is what a control may offer. The detail page draws
+  // whatever the row says, and a ticket arrives holding one of these two.
+  new: "New",
+  processing: "Processing",
   open: "Open",
   resolved: "Resolved",
   closed: "Closed",
@@ -50,6 +55,11 @@ export const categoryLabel: Record<TicketCategory, string> = {
  * `TICKET_STATUSES` is the contrast — the dropdowns offer those values and the
  * route validates them.
  *
+ * **`system` is the auto-resolve worker's reply** — the knowledge base answered
+ * the customer and no person was in the loop. "AI Assistant" rather than
+ * "System", because the word is read by an agent looking at a thread and what
+ * matters to them is that a model wrote it, not which process did.
+ *
  * Keyed by the union, so adding a sender to `SenderType` fails to compile here
  * until somebody writes its word. **What that does not catch is a sender added
  * to the Postgres enum and nowhere else**, and the cost is worse than for the
@@ -60,4 +70,5 @@ export const categoryLabel: Record<TicketCategory, string> = {
 export const senderTypeLabel: Record<SenderType, string> = {
   agent: "Agent",
   customer: "Customer",
+  system: "AI Assistant",
 };

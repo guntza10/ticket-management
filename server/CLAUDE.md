@@ -404,9 +404,11 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   ordering constraint.
 - **Three fields are absent from the schema on purpose, and zod strips rather than
   refuses them.** A body asking for `status: "closed"`, a `category` or an
-  `assignedToId` gets an open, uncategorised, unassigned ticket instead of a 400 — the
+  `assignedToId` gets a **new**, uncategorised, unassigned ticket instead of a 400 — the
   same decision `POST /api/users` makes about `role`, and
-  `webhook-inbound-email.spec.ts` pins it. `status` comes from the column default;
+  `webhook-inbound-email.spec.ts` pins it. **That word was "open" until 2026-12-08**,
+  when the column default became `new`: a delivery owes two model calls before anybody
+  sees it. `status` comes from the column default;
   assignment is its own endpoint; and **`category` is filled by the classifier this
   route now starts after it has answered** — see **Tickets (classifying)**, which is
   why a body asking for one is still stripped rather than honoured.
@@ -484,8 +486,16 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
       `escapeLike`, which is the half that makes it safe, and note that normalising on
       write is still the better answer wherever it is available: it is why
       `subjectNormalized` exists and that column is untouched by this.
-  - The guard also requires `status: "open"`, so a reply to a resolved ticket creates a
-    new one. **That branch has a test since 2026-11-27**, in
+  - The guard also requires a **non-terminal** status, so a reply to a resolved or
+    closed ticket creates a new one. **It read `status: "open"` until 2026-12-08**, when
+    `new` and `processing` arrived in front of `open`: left alone, a follow-up landing in
+    the two-to-six seconds the auto-resolve worker takes would have become a *second
+    ticket* about the same conversation, which is the thing `subjectNormalized` exists to
+    prevent, arriving through a race rather than through a subject. It is
+    `THREADABLE_STATUSES` in the route now. The wrinkle that buys: a follow-up joining a
+    ticket mid-decision is not in the prompt the worker already sent, so the answer can
+    resolve a thread whose last message it never read — visible on the thread and
+    reopenable from the Status dropdown, which is the cheaper half of the trade. **That branch has a test since 2026-11-27**, in
     `webhook-inbound-email-threading.spec.ts`: it resolves the ticket over
     `PATCH /api/tickets/:id`, posts the `Re:` follow-up, and asserts a *second* ticket id
     **and** that the first ticket's thread is still empty. Both halves are needed — a
@@ -598,6 +608,17 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   is on the router, the shape `users.routes.ts` uses, and `requireAdmin` is deliberately
   not imported in that file so nobody adds it by accepting an autocomplete suggestion.
   `tickets-api.spec.ts` pins it: an agent session gets the list.
+- **An absent `?status=` is not "no filter" — it is the three statuses a person works
+  with** (2026-12-08). The `where` reads `status: status ?? { in: [...HUMAN_TICKET_STATUSES] }`,
+  so `new` and `processing` never appear on this list, and the schema refuses them as a
+  value, which is what makes the hiding complete rather than a default somebody can
+  override. The reasoning is the product's: a ticket the auto-resolve worker is still
+  deciding about has no category yet, no answer yet, and may be resolved without a person
+  seeing it, so it is on nobody's queue. **The cost is named on `Ticket.status` in
+  `schema.prisma`** — a worker that never finishes leaves a row this list cannot show,
+  and what answers that is the worker stamping `open` on its last attempt, not a filter
+  here. Note the asymmetry it creates with `count()`: both read the same named `where`,
+  so the footer and the rows still describe one set.
 - **It has its own allow-list, `TICKET_LIST_FIELDS`, and the narrowing is the point.**
   Seven fields; `body`, `bodyHtml` and `assignedToId` are out. Two rules decide it:
   a field earns its place by having a **reader**, not by having a column (`id` is drawn
@@ -1310,10 +1331,116 @@ answers a `TicketCategory` and `inbound-email.routes.ts` writes it.
   asserts that the answer, the row and the thread are all unaffected by the classifier
   failing. 39 webhook specs pass with `[classify]` errors in the log.
 
+## Tickets (auto-resolving)
+
+The inbound-email webhook also asks a model whether `server/knowledge-base.md` answers
+the customer, and posts the answer itself (2026-12-08). **The second model call behind no
+endpoint of its own, and the first anywhere in this app whose output reaches a customer
+with no person in the loop** — polish lands in an agent's box above a Post button, a
+summary is read by an agent, the classifier answers an enum member. This one writes prose
+onto the thread and resolves the ticket.
+
+`src/tickets/auto-resolve-ticket.ts` holds the call, `auto-resolve-queue.ts` the queue and
+the worker — the same split as `classify-ticket.ts` / `classify-queue.ts`, and for the
+same reason given under **Job queue (pg-boss)**.
+
+- **The status machine is the feature's shape**: a delivery lands in `new`, the worker
+  writes `processing`, and the answer decides between `resolved` (with the reply) and
+  `open` (with none). `new` and `processing` are in `TICKET_STATUSES` and **not** in
+  `HUMAN_TICKET_STATUSES`, which is what makes them unaskable — `?status=processing` is
+  `400 invalid_query`, `PATCH { status: "new" }` is `400 invalid_body`, and
+  `GET /api/tickets` hides both unless asked, which it cannot be. See
+  **Tickets (the list)** for the default `where` that does the hiding.
+- **No endpoint and no new error code.** Nothing calls this from outside; the only new
+  surface is two queue names. That is why this section names no route.
+- **The knowledge base is read once, at module load, and a missing file stops the
+  server** — `readFileSync` throws on its own. Deliberately unlike `OPENAI_API_KEY`,
+  which is allowed to be absent (see **Tickets (polishing a reply)**): the key is an
+  environment secret a deployment can get wrong, while this file is part of the checkout,
+  so its absence means the build is broken rather than one feature being off. Re-reading
+  per job would be a disk hit per ticket and still could not pick up an edit, since the
+  module stays loaded.
+- **It is the one prompt input that is trusted, so it is the one that is not fenced.**
+  4 KiB of our own prose goes in the `system` message; everything the customer wrote goes
+  between two copies of a per-request `promptFence()`, with `oneLine` over the name and
+  `visibleText` over the body — the same discipline `classifyTicket` and
+  `summarizeTicket` follow.
+- **The escalation rules live in the data, not in the prompt.** §10 of the knowledge base
+  is an internal-policy section listing when a human must take over — a refund outside 30
+  days, a chargeback, a legal threat, an account-security concern — and the system prompt
+  only says *"any escalation rule in the knowledge base's own internal policy section
+  applies"*. So the product rule is editable by whoever edits the Markdown, which is the
+  point. **Measured end to end on 2026-12-08 with four real tickets**: a password
+  question answered from §1; a refund *inside* the window answered from §4 with its three
+  steps and its 5–10 business days; the same topic *outside* the window escalated; and a
+  question the base says nothing about (team seats, THB bank transfer, a Thai tax invoice)
+  escalated without inventing a policy. The last two left `status: open` with zero
+  replies and the job `completed`.
+- **The answer is a structured object, not a sentinel string, and that is a deliberate
+  divergence from the reference project.** That one asks for the literal word `ESCALATE`
+  and compares the whole answer to it, so a reply that merely opens with that word
+  resolves the ticket and `ESCALATE.` fails to. `Output.object({ schema })` over
+  `{ resolved: boolean, reply: string | null }` cannot be spelled wrong.
+- **`reply` is `.nullable()` and not `.optional()`, and the provider is what taught us
+  that.** OpenAI's structured outputs are strict: every key in `properties` must appear in
+  `required`, so an optional key is refused before the model is reached —
+  `400 invalid_json_schema`, *"Missing 'reply'"*, measured 2026-12-08, three times, which
+  is the queue's whole retry budget spent on a request that could never succeed. The
+  SDK's own troubleshooting page says to change `.optional()` and `.nullish()` to
+  `.nullable()`. **It is also the one defect a stub provider could not have found**: the
+  feature was verified first against a local stand-in for `/v1/responses`, which answered
+  the shape the SDK wanted and never validated the schema it was sent, so the happy path
+  looked proven while it was broken. The lesson generalises past this feature — a stub
+  reaches the wiring and cannot reach the provider's contract.
+- **`autoResolveTicket` throws on every dead end**, including `resolved: true` with an
+  empty `reply`, which the schema cannot refuse because an empty string is a string. The
+  caller therefore cannot post an empty reply or resolve a ticket nobody answered — the
+  same "make the mistake unspellable" move `polishReply` makes. No
+  `finishReason === "length"` branch, for the reason **Tickets (classifying)** records:
+  on an `output:` call that branch is unreachable.
+- **The worker is four ordered steps around one model call, and the order is the
+  correctness.** Read the row; refuse it if the status is not one of the two the worker
+  owns; write `processing` with that same set in the `WHERE` **and read the count**; only
+  then pay for the call. The pre-check is a cheap read that the house rule would normally
+  refuse — the guard is the `WHERE` — and it is there to avoid *paying* for a ticket
+  somebody already answered, which is the one thing no `WHERE` can undo afterwards. The
+  count closes the window between the two: measured while reproducing the race by hand,
+  without it the call still went out and its answer was then dropped.
+- **The resolve write is an interactive `$transaction`, not the array form**, because the
+  reply is conditional on the status write. The array form cannot branch, so a ticket an
+  agent resolved during the call would have the status write refused by its own `WHERE`
+  and the reply posted anyway — a reply nobody asked for, under an answer somebody had
+  already written. Verified by hand: an agent closing a ticket mid-call keeps `closed`,
+  the reply is dropped, and the worker logs *"changed hands; reply dropped"*.
+- **`job.retryCount >= retryLimit` is what stops a ticket sitting in `processing`
+  forever.** On the last attempt the worker stamps `open` — guarded by the same two
+  statuses — and then rethrows anyway, so the provider's error is still recorded on the
+  job row. Without it a ticket whose answer can never be generated would be invisible,
+  because `processing` is a status the list hides. Verified on 2026-12-08 against a key
+  that had expired: three attempts, then `open`.
+- **The reply is a `system` reply with no author**, which is why `SenderType` grew a third
+  member rather than this being written as `agent` with a null author — the reasoning is
+  on the enum in `schema.prisma`, where somebody adding a member will be reading.
+- **The sign-off is a module const and not a person's name.** `polishReply` signs in the
+  agent's name because an agent pressed the button; nothing presses this one, so putting
+  a colleague's name on text they never saw was refused.
+- **Only a newly created ticket is answered.** The duplicate guard's branch — a follow-up
+  appended to an existing thread — deliberately enqueues neither job, the same decision
+  the classifier records: a customer's *"any update on this?"* is the worst text in the
+  thread to answer from.
+- **No automated coverage at any layer**, which is this repo's standing position rather
+  than this unit's: no test may reach OpenAI, and since 2026-12-05 no tests are written
+  here at all. What the existing suite does prove for free is the failure path — the E2E
+  run points `OPENAI_BASE_URL` at a dead port, so every webhook spec that creates a
+  ticket exercises this worker failing, and `e2e/support/tickets.ts`'s `openTicket`
+  exists because of it.
+
 ## Job queue (pg-boss)
 
 `pg-boss` 12 since 2026-12-07, holding its own tables in a **`pgboss` schema** of the
-same database. One queue so far, `classify-ticket`, and the whole of why it exists is
+same database. **Two queues since 2026-12-08** — `classify-ticket` and
+`auto-resolve-ticket`, one file each beside the other in `src/tickets/`, both enqueued by
+the same delivery and neither waiting on the other. The whole of why either exists is
 that a dangling promise dies with the process: the webhook used to answer `201` and then
 call the model with nothing recording that the work was owed, so a restart lost it
 silently and `category: null` could not be told apart from "the attempt failed".
@@ -1494,10 +1621,12 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   allow-lists, together so the one column that may not travel is legible beside
   the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader), `polish-reply.ts`, `summarize-ticket.ts` and
-  `classify-ticket.ts` (the three calls to a model anywhere in the app — here rather
-  than in an `src/ai/` because the resource decides the folder), `model.ts` (what every
-  one of those three shares, as a function; see **Tickets (summarizing)**) and
+  that column's only reader), `polish-reply.ts`, `summarize-ticket.ts`,
+  `classify-ticket.ts` and `auto-resolve-ticket.ts` (the **four** calls to a model
+  anywhere in the app — here rather than in an `src/ai/` because the resource decides the
+  folder; the last one also reads `server/knowledge-base.md`, which is committed and sits
+  at the workspace root rather than under `src/`), `model.ts` (what every
+  one of those four shares, as a function; see **Tickets (summarizing)**) and
   `prompt-text.ts` (making a value safe to write into a prompt — the invisible
   characters, a value that must stay on one line, a cut that does not split a character,
   and the random fence; read by `classify-ticket.ts`, `summarize-ticket.ts` and
@@ -1505,9 +1634,12 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   only the call options, so "all three AI modules" is the wrong way to describe it) — see **Module layout** for why
   the routers are separate files
 - `src/queue.ts` — the `PgBoss` instance and its `error` listener, nothing else (see
-  **Job queue (pg-boss)**); `src/tickets/classify-queue.ts` is the module half —
-  the queue's name and options, `enqueueClassifyTicket`, `createClassifyQueue` and the
-  worker
+  **Job queue (pg-boss)**); `src/tickets/classify-queue.ts` and
+  `src/tickets/auto-resolve-queue.ts` are the module halves — each holding one queue's
+  name and options, its `enqueue*`, its `create*Queue` and its worker. Two files rather
+  than one, because the two queues share nothing but the shape: different options would
+  be a silent policy change if they sat in one object, and a worker moved to its own
+  process takes its file with it
 - `src/auth.ts` — better-auth config · `src/require-auth.ts` — session guard
   · `src/require-admin.ts` — role guard · `src/require-webhook-secret.ts` — shared-secret
   guard for the one caller that is not a person

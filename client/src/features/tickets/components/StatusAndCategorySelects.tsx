@@ -7,12 +7,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  HUMAN_TICKET_STATUSES,
   TICKET_CATEGORIES,
-  TICKET_STATUSES,
+  WORKER_TICKET_STATUSES,
+  type TicketStatus,
+  type WorkerTicketStatus,
 } from "../../../../../core/schemas/tickets.ts";
 import type { TicketDetail } from "../api/get-ticket";
 import { useUpdateTicket } from "../api/update-ticket";
 import { categoryLabel, statusLabel } from "../labels";
+import StatusBadge from "./StatusBadge";
 
 /**
  * The value of the category dropdown's "nobody has classified this" option.
@@ -30,14 +34,25 @@ import { categoryLabel, statusLabel } from "../labels";
  */
 const UNCLASSIFIED = "__unclassified__";
 
+// A type predicate rather than a boolean, so the `else` side narrows to the
+// other half of the union and the dropdown below takes a real member.
+function isWorkerStatus(status: TicketStatus): status is WorkerTicketStatus {
+  return WORKER_TICKET_STATUSES.some((worker) => worker === status);
+}
+
 /**
  * Where this ticket stands, as a dropdown that writes.
  *
  * **Any status may follow any other** — the server enforces no transition rule,
- * so a ticket closed by mistake can be reopened. Every member is offered
- * including the one already chosen, which Radix treats as a no-op rather than a
- * write: `useControllableState` fires `onChange` only when the next value
- * differs from the current one, and this Select is controlled.
+ * so a ticket closed by mistake can be reopened. Every member it offers is
+ * offered including the one already chosen, which Radix treats as a no-op
+ * rather than a write: `useControllableState` fires `onChange` only when the
+ * next value differs from the current one, and this Select is controlled.
+ *
+ * **It draws a badge instead of a dropdown while the auto-resolve worker owns
+ * the ticket**, because there is nothing for a person to choose then. A branch
+ * rather than three options and a shrug: Radix renders a **blank** trigger for
+ * a `value` with no matching item, which reads as "nobody has set a status".
  */
 export function StatusSelect({
   ticket,
@@ -46,11 +61,34 @@ export function StatusSelect({
 }) {
   const { mutate, isPending, isError } = useUpdateTicket(ticket.id);
 
+  // **The test is "does the worker own this?", which is what the sentence below
+  // says.** Asking "may a person write it?" instead would hand the assistant's
+  // sentence to any later status a person happens not to be able to set.
+  if (isWorkerStatus(ticket.status)) {
+    return (
+      <div>
+        {/* Plain text, not a `<label htmlFor>` like the rows below: there is no
+            control here for a label to point at. */}
+        <dt className="text-muted-foreground">Status</dt>
+        <dd className="mt-1">
+          <StatusBadge status={ticket.status} />
+          <p className="text-muted-foreground mt-1 text-xs">
+            The assistant is answering this ticket. The status can be changed
+            once it has finished.
+          </p>
+        </dd>
+      </div>
+    );
+  }
+
   return (
     <TicketFieldSelect
       label="Status"
+      // Narrowed by the guard above: the two halves make up the whole union, so
+      // not-worker *is* a member of the array below, with nothing to fall back
+      // to and no sentinel to reach for.
       value={ticket.status}
-      options={TICKET_STATUSES}
+      options={HUMAN_TICKET_STATUSES}
       labels={statusLabel}
       // No `none` prop, so every option this renders is a real member and the
       // callback is handed one — there is no unreachable branch to guard.
@@ -72,8 +110,11 @@ export function StatusSelect({
  *
  * Note what the ticket *list*'s filter deliberately does not offer: an
  * `Unclassified` option, on the grounds that it would have been the only value
- * matching anything. This control is the other side of that — it is what will
- * make the filter's three real options match rows at all.
+ * matching anything. **That reasoning inverted once the classifier shipped**:
+ * `null` is now the rare state meaning the classifier never answered, so an
+ * `Unclassified` filter would be the one control that finds those — a
+ * Known-gaps row in the root `CLAUDE.md`. This control is still the other side
+ * of it: it is what fixes one of them by hand.
  */
 export function CategorySelect({
   ticket,

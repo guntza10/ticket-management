@@ -38,19 +38,39 @@ export type TicketSummary = {
 
 /** One reply as the prompt reads it. */
 type Turn = {
-  senderType: "agent" | "customer";
+  senderType: "agent" | "customer" | "system";
   author: { name: string } | null;
   body: string;
+};
+
+// What each side is called inside the fenced transcript. A Record rather than a
+// conditional, so **widening `Turn["senderType"]` by hand cannot pass silently**
+// — which is the whole of what it catches: the union four lines up is
+// hand-written, so a member added to Prisma's `SenderType` and nowhere else
+// first fails at the `summarizeConversation(...)` call in `tickets.routes.ts`,
+// not here. The ternary this replaced would have labelled a `system` turn
+// "Customer".
+//
+// `Assistant` rather than `Agent`, because a thread the knowledge base answered
+// and one a person answered are two different things to read about.
+const TURN_SIDE: Record<Turn["senderType"], string> = {
+  agent: "Agent",
+  customer: "Customer",
+  system: "Assistant",
 };
 
 type TicketText = { subject: string; senderName: string; body: string };
 
 function turnLine(reply: Turn, customerName: string) {
-  const side = reply.senderType === "agent" ? "Agent" : "Customer";
-  const name = reply.senderType === "agent" ? reply.author?.name : customerName;
+  const side = TURN_SIDE[reply.senderType];
+  // A `system` turn has no name at all — nobody wrote it — which is why this
+  // reads the author rather than the side for the second half.
+  const name =
+    reply.senderType === "customer" ? customerName : reply.author?.name;
 
   // An agent reply whose author row is gone still has a side and a body, so it
-  // reads as the side it is rather than being dropped.
+  // reads as the side it is rather than being dropped — and so does every
+  // `system` reply, which never has one.
   return `${side}${name ? ` (${oneLine(name)})` : ""}:\n${visibleText(reply.body)}`;
 }
 

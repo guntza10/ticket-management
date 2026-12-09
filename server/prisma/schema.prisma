@@ -20,10 +20,19 @@ datasource db {
 // No @@map on either: Role has none, so its Postgres type name is literally
 // "Role", and a lone snake_cased type beside it would read as a rule.
 //
-// Three statuses, not five. The course's finished app also has `new` and
-// `processing`, but those are states its AI pipeline moves a ticket through
-// and they arrive with that pipeline, not here.
+// **The first two belong to the auto-resolve worker, the last three to a
+// person.** core/schemas/tickets.ts holds that split as two arrays, so no
+// control offers `new` or `processing` and `PATCH /api/tickets/:id` refuses
+// them.
+//
+// **Member order is the workflow order, and it is load-bearing**: a native
+// Postgres enum sorts by declaration, so `?sortBy=status` reads
+// new -> processing -> open -> resolved -> closed. The migration adds both
+// values with `BEFORE 'open'` for that reason rather than appending them,
+// which is what Prisma generates on its own.
 enum TicketStatus {
+  new
+  processing
   open
   resolved
   closed
@@ -38,12 +47,15 @@ enum TicketCategory {
 // Who wrote a reply. The same three decisions TicketStatus above makes and for
 // the same reasons: hand-managed, lowercase members, no @@map.
 //
-// Two members, not three. There is no `system` sender — nothing in this app
-// writes a reply nobody wrote, and Phase 5's AI draft is reviewed and sent by a
-// person, so it lands as `agent` with a real author.
+// **`system` is the auto-resolve worker's reply**: nobody wrote it, so it
+// carries no author, by the same rule `customer` does. Writing those as
+// `agent` with a null author was refused, and so was a real "AI Assistant"
+// user row — **Tickets (auto-resolving)** in server/CLAUDE.md has both
+// arguments.
 enum SenderType {
   agent
   customer
+  system
 }
 
 // The ticket a customer's email becomes. Until a mail provider is wired up,
@@ -87,7 +99,15 @@ model Ticket {
   // on 2026-11-21 as the sharp edge of skipping the backfill.
   bodyHtmlSanitized String?
 
-  status TicketStatus @default(open)
+  // **`new`, not `open`.** A ticket arrives owing a model call, so `open` as
+  // the default would say "a person has to deal with this" before anything had
+  // tried not to need one.
+  //
+  // The cost: the two statuses a person never writes are also the two the list
+  // hides, so a worker that never finishes leaves a row nothing on screen can
+  // find. What answers that is the worker stamping `open` on its last attempt,
+  // and `expireInSeconds` on the queue for a process killed mid-job.
+  status TicketStatus @default(new)
 
   // Nullable because the sender never picks one — a classifier fills it in a
   // later phase. A default would file every ticket as a general question and
@@ -210,9 +230,10 @@ model Reply {
   // Known-gaps row.
   body String
 
-  // Which side wrote it. An agent reply always has an author; a customer has no
-  // row in `user` at all, which is why authorId below is nullable — the same
-  // reason Ticket.senderName/senderEmail are plain columns and not a relation.
+  // Who wrote it. An agent reply always has an author; a customer has no row in
+  // `user` at all, which is why authorId below is nullable — the same reason
+  // Ticket.senderName/senderEmail are plain columns and not a relation. A
+  // `system` reply has no author for a different reason: nobody wrote it.
   senderType SenderType
 
   // **onDelete: Cascade is written out, and unlike Ticket.assignedTo it has to
@@ -225,7 +246,9 @@ model Reply {
   ticketId Int
   ticket   Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
-  // The agent who wrote it, or null for a customer reply.
+  // The agent who wrote it, or null for a customer reply — and null for a
+  // `system` reply too, which the worker writes with nobody in the loop. The
+  // enum above is what tells those two nulls apart.
   //
   // No onDelete, and that is deliberate rather than forgotten — the same
   // sentence Ticket.assignedTo carries: with the foreign key optional Prisma's

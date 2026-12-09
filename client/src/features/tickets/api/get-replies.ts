@@ -14,7 +14,7 @@ import { ticketKeys } from "./query-key";
  * value. Nothing links it to `schema.prisma` either — the same recorded gap the
  * other two carry.
  */
-export type SenderType = "agent" | "customer";
+export type SenderType = "agent" | "customer" | "system";
 
 /**
  * One reply on a ticket's thread.
@@ -37,6 +37,14 @@ export type SenderType = "agent" | "customer";
 export type Reply = { id: number; body: string; createdAt: string } & (
   | { senderType: "agent"; author: { name: string } }
   | { senderType: "customer"; author: null }
+  // The auto-resolve worker's reply. It carries no author for a different
+  // reason than a customer's does — not "this person has no row" but "no person
+  // wrote this" — and keeping it as its own member is what let the agent branch
+  // above stay exact. The alternative, writing these as `agent` with a null
+  // author, would have widened that member until `author?.name ?? "Agent"` is
+  // spellable again, which is the fallback this union exists to forbid. The
+  // reasoning for the enum member itself is on `SenderType` in `schema.prisma`.
+  | { senderType: "system"; author: null }
 );
 
 type RepliesResponse = {

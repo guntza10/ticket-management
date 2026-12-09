@@ -13,6 +13,10 @@ import {
   createClassifyQueue,
   workClassifyTicket,
 } from "./tickets/classify-queue.ts";
+import {
+  createAutoResolveQueue,
+  workAutoResolveTicket,
+} from "./tickets/auto-resolve-queue.ts";
 
 const app = express();
 
@@ -88,12 +92,18 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "internal_error" });
 });
 
-// All three before listen, so the first request cannot reach a route that
-// sends a job to a queue that does not exist yet. Top-level await: this file is
-// ESM, and a failure here should stop the process rather than leave it serving.
+// All five before listen, so the first request cannot reach a route that sends
+// a job to a queue that does not exist yet. Top-level await: this file is ESM,
+// and a failure here should stop the process rather than leave it serving.
+//
+// Create-then-work per queue rather than all the creates and then all the
+// works: the pair belongs to one queue, and the ordering that matters is
+// `boss.start()` before any of them.
 await boss.start();
 await createClassifyQueue();
 await workClassifyTicket();
+await createAutoResolveQueue();
+await workAutoResolveTicket();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

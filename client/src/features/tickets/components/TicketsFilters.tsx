@@ -10,7 +10,7 @@ import {
 import {
   SEARCH_MAX_LENGTH,
   TICKET_CATEGORIES,
-  TICKET_STATUSES,
+  HUMAN_TICKET_STATUSES,
 } from "../../../../../core/schemas/tickets.ts";
 import type {
   SetTicketFilters,
@@ -141,7 +141,10 @@ export default function TicketsFilters({
         label="Filter by status"
         anyLabel="All statuses"
         value={filters.status}
-        options={TICKET_STATUSES}
+        // The human half only: the list hides the worker's two and the query
+        // schema refuses them, so an option for one could not come back with
+        // rows.
+        options={HUMAN_TICKET_STATUSES}
         labels={statusLabel}
         onValueChange={(status) => onChange({ status })}
       />
