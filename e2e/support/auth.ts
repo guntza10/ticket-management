@@ -50,7 +50,7 @@ export async function signIn(page: Page, credentials: Credentials) {
   await page.goto("/login");
   await submitLogin(page, credentials);
   await expect(page).toHaveURL("/");
-  await expect(page.getByText("You are signed in.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
 /**

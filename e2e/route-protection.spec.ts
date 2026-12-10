@@ -1,7 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import { ADMIN, AGENT, signIn } from "./support/auth";
 
-const HOME_PAGE_BODY = "You are signed in.";
+// The home page's own heading, not body copy. It used to be a sentence
+// ("You are signed in."), which the dashboard replaced — and the dashboard's
+// numbers are a request away, so asserting one of those would tie these specs
+// to how many tickets the database happens to hold.
+function homeHeading(page: Page) {
+  return page.getByRole("heading", { name: "Dashboard" });
+}
 
 // Assert on a row the table actually renders, not on page chrome. These specs
 // used to look for a placeholder sentence; the commit that replaced it with the
@@ -108,7 +114,7 @@ test.describe("Route protection — signed in", () => {
     await page.goto("/users");
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText(HOME_PAGE_BODY)).toBeVisible();
+    await expect(homeHeading(page)).toBeVisible();
     await expect(page.getByRole("table")).toHaveCount(0);
   });
 
@@ -118,7 +124,7 @@ test.describe("Route protection — signed in", () => {
     await page.goto("/login");
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText(HOME_PAGE_BODY)).toBeVisible();
+    await expect(homeHeading(page)).toBeVisible();
   });
 });
 

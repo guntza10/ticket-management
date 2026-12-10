@@ -39,7 +39,7 @@ test.describe("Sign in — valid credentials", () => {
     await submitLogin(page, ADMIN);
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByText(ADMIN.name, { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
   });
@@ -50,7 +50,7 @@ test.describe("Sign in — valid credentials", () => {
     await submitLogin(page, AGENT);
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByText(AGENT.name, { exact: true })).toBeVisible();
   });
 
@@ -63,7 +63,7 @@ test.describe("Sign in — valid credentials", () => {
     await passwordField(page).press("Enter");
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   });
 
   test("sends only one sign-in request when Sign in is double-clicked", async ({
@@ -76,7 +76,7 @@ test.describe("Sign in — valid credentials", () => {
     await submitButton(page).dblclick();
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
     expect(signInCalls).toHaveLength(1);
   });
 });
@@ -110,7 +110,7 @@ test.describe("Sign in — email spelling", () => {
     await submitButton(page).click();
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   });
 });
 
@@ -226,7 +226,7 @@ test.describe("Sign in — rejected credentials", () => {
     await submitButton(page).click();
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   });
 });
 

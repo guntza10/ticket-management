@@ -11,7 +11,7 @@ test.describe("Session lifecycle", () => {
     await page.reload();
 
     await expect(page).toHaveURL("/");
-    await expect(page.getByText("You are signed in.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
     await expect(page.getByText(ADMIN.name, { exact: true })).toBeVisible();
   });
 
@@ -43,7 +43,7 @@ test.describe("Session lifecycle", () => {
     await page.goBack();
 
     await expect(page).toHaveURL("/login");
-    await expect(page.getByText("You are signed in.")).not.toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).not.toBeVisible();
     await expect(page.getByRole("button", { name: "Log out" })).toHaveCount(0);
   });
 });
