@@ -1012,7 +1012,7 @@ app's first endpoint that needs to know who is calling.**
   so a separate router would either duplicate that prefix or be imported by this one; and
   splitting on volume would make "not two hundred lines" false for the next reader.
   Measured rather than assumed: `max-lines` is a **warning** at 300 with `skipComments`,
-  and the file **is over it since the summary route landed** — 310 lines, while the
+  and the file **is over it since the summary route landed** — 314 lines, while the
   split trigger below has not fired. Stated rather than argued away: the root
   `CLAUDE.md` retired `max-lines-per-function` and **kept this rule**, so the warning
   stands as a warning in every `oxlint` run on this workspace, and the thing it costs is
@@ -1435,6 +1435,61 @@ same reason given under **Job queue (pg-boss)**.
   ticket exercises this worker failing, and `e2e/support/tickets.ts`'s `openTicket`
   exists because of it.
 
+## Tickets (dashboard stats)
+
+`GET /api/tickets/stats` (2026-12-10) — the five numbers and the thirty-day series the
+home page draws, in one answer. Behind the same `router.use(requireAuth)` as the rest of
+the resource: the numbers describe the queue, which is what every signed-in role works.
+`src/tickets/ticket-stats.ts` holds the queries, the route is three lines, and **no new
+error code** — it takes no input, so there is nothing to refuse.
+
+- **It is registered above `GET /:id`, and that is the one thing a reader must not
+  "tidy".** Express matches in declaration order, so `/stats` written below the detail
+  route is read as an id and answers `400 invalid_params`. The alternative — a third
+  router under a `/api/tickets/stats` mount — was declined by this file's own split
+  trigger: **two guards, not two hundred lines**, and this one asks the same question at
+  the door.
+- **One endpoint for the tiles and the chart**, unlike the thread, which is its own
+  endpoint beside the detail. Both halves are drawn together on one page and neither is
+  useful alone, so a second route would buy two loading states for one screen. Trigger
+  for splitting: a date-range control over the chart, which would give the series a key
+  of its own.
+- **No parameters at all** — not `?days=`, for the reason `?pageSize=` does not exist:
+  no control offers a choice, so it would be a parameter nobody can reach.
+- **Every count and the series read one `where`**, `VISIBLE_TO_PEOPLE`, so the tiles and
+  the bars describe one population: `HUMAN_TICKET_STATUSES`. A dashboard counting `new`
+  and `processing` would disagree with the list it links to, which hides them.
+- **"Resolved by AI" is derived, not recorded.** Nothing stamps who resolved a ticket, so
+  the count is `status: "resolved"` plus `replies: { some: { senderType: "system" } }` —
+  the worker writes the status and that reply in one transaction, so the reply is the only
+  trace it leaves. The cost is in Known gaps: a ticket the worker answered, a person
+  reopened and a person then resolved counts here too.
+- **The average is the one raw query in `src/`, and `::double precision` is load-bearing.**
+  No Prisma aggregate can average a difference between two columns, and `EXTRACT` answers
+  `numeric`, which Prisma decodes as a **Decimal object** — so without the cast the field
+  is not the `number` its type claims, and it reaches the browser as a JSON string.
+  Measured both ways against the dev database (2026-12-10): with the cast
+  `typeof` is `"number"` and the value is `849884.0731785714`, without it `typeof` is
+  `"object"` and `JSON.stringify` gives `"849884.073178571429"`. Same lesson as
+  `POSTGRES_INT4_MAX` on the detail route, one layer down: **a raw query's TypeScript type
+  is a claim nothing checks.** `updatedAt` stands in for a resolution time the row
+  does not record; Known gaps carries what that costs and what a `resolvedAt` column would
+  buy.
+- **The series is bucketed in TypeScript, off the server's own calendar.** Thirty days of
+  `createdAt` come back from one `findMany` and are counted into a `Map`, then the array is
+  built from the **window** rather than from the rows, so a quiet day is a zero bar instead
+  of a gap the chart closes up.
+  That bucketing and the rate's rounding are **two pure functions beside the one that
+  issues the queries** (`clean-code-reviewer`, 2026-12-10), so `getTicketStats` is six
+  queries and an assembly. They are where a mistake in this module would be silent — an
+  off-by-one in the window shifts every bar by a day, and `* 1000 / 10` is the only thing
+  making "one decimal" true — and neither can be reached without a database today, which
+  is the runner candidate the root `CLAUDE.md`'s **top-heavy** row already tracks. Proven
+  behaviour-preserving by diffing the endpoint's whole answer before and after: identical. UTC was the obvious alternative and is wrong for a reader:
+  a ticket that arrived at 06:00 in Bangkok would be filed under the previous day. Trigger
+  for moving it into SQL (`date_trunc` + `generate_series`): a measured slow page, which is
+  also when the `createdAt` index on the model stops being deferred.
+
 ## Job queue (pg-boss)
 
 `pg-boss` 12 since 2026-12-07, holding its own tables in a **`pgboss` schema** of the
@@ -1611,7 +1666,8 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
   its request schema and the duplicate guard), `tickets.routes.ts`
-  (`GET /api/tickets`, `GET /api/tickets/:id`, `PATCH /api/tickets/:id`, both reply
+  (`GET /api/tickets`, `GET /api/tickets/stats`, `GET /api/tickets/:id`,
+  `PATCH /api/tickets/:id`, both reply
   routes — `GET` and `POST /api/tickets/:id/replies` — and
   `POST /api/tickets/:id/polish-reply`, with the sort map, the search
   filter, the three request schemas it defines (the path param, the PATCH body and the
@@ -1621,7 +1677,9 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   allow-lists, together so the one column that may not travel is legible beside
   the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader), `polish-reply.ts`, `summarize-ticket.ts`,
+  that column's only reader), `ticket-stats.ts` (the dashboard's counts, the one raw
+  query in `src/` and the daily series — see **Tickets (dashboard stats)**),
+  `polish-reply.ts`, `summarize-ticket.ts`,
   `classify-ticket.ts` and `auto-resolve-ticket.ts` (the **four** calls to a model
   anywhere in the app — here rather than in an `src/ai/` because the resource decides the
   folder; the last one also reads `server/knowledge-base.md`, which is committed and sits

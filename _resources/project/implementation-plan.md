@@ -193,10 +193,24 @@ unfinished half named on the line itself
 
 ## Phase 7 — Dashboard 🟢
 
-- [ ] Create dashboard page with ticket overview stats (open, resolved, closed counts)
+- [x] Create dashboard page with ticket overview stats (open, resolved, closed counts) —
+      **done 2026-12-10, with different metrics than this line names**
 - [ ] Add tickets by category breakdown
 - [ ] Add recent tickets list
 - [ ] Add quick filters to navigate to filtered ticket list
+
+> **[ours]** The first line landed out of order, after Phase 5's auto-resolve, because the
+> course's "Building a Dashboard" video is what it follows. **The five metrics are the
+> video's, not this line's three:** total tickets, open tickets, resolved by AI, AI
+> resolution rate and average resolution time — so a *closed* count is not on screen at
+> all, and two of the five are about the auto-resolve worker, which did not exist when
+> this phase was written. Under them is a thirty-day bar chart of tickets per day, which
+> this list does not mention either. One endpoint behind all of it,
+> `GET /api/tickets/stats`.
+>
+> Two of those metrics measure something the schema does not record — there is no
+> `resolvedAt` and nothing stamps who resolved a ticket — so both are derived, and both
+> have a row in the root `CLAUDE.md`'s Known gaps with what a column would buy.
 
 ## Phase 8 — Polish & Deployment 🟢
 

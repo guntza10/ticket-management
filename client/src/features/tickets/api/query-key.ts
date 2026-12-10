@@ -46,6 +46,13 @@ import type { TicketListQuery } from "../../../../../core/schemas/tickets.ts";
  * `/tickets/007` and `/tickets/427` are two entries for one ticket, which is a
  * duplicate fetch and never a wrong answer.
  *
+ * **`stats` takes no argument**, because the endpoint behind it takes no
+ * parameters. It sits under `all()` on purpose: resolving, closing or reopening
+ * a ticket changes the numbers it holds, and `useUpdateTicket` invalidates
+ * `all()` — so the dashboard refetches with no mutation being touched.
+ * `useCreateReply` names the narrower `replies` key and is right not to reach
+ * this: no number on the dashboard counts replies.
+ *
  * **`replies` (2026-11-27) is a third class of key beside `list` and `detail`,
  * not a child of `detail(id)`** — and that is the decision rather than the
  * spelling. `[...detail(id), "replies"]` would make "invalidate this ticket's
@@ -61,4 +68,5 @@ export const ticketKeys = {
     [...ticketKeys.all(), "list", query] as const,
   detail: (id: string) => [...ticketKeys.all(), "detail", id] as const,
   replies: (id: string) => [...ticketKeys.all(), "replies", id] as const,
+  stats: () => [...ticketKeys.all(), "stats"] as const,
 };

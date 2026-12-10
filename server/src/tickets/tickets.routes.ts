@@ -25,6 +25,7 @@ import {
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
 import { polishReply } from "./polish-reply.ts";
+import { getTicketStats } from "./ticket-stats.ts";
 import { visibleText } from "./prompt-text.ts";
 import {
   summarizeConversation,
@@ -259,6 +260,16 @@ const POSTGRES_INT4_MAX = 2_147_483_647;
 
 const ticketIdParamSchema = z.object({
   id: z.coerce.number().int().min(1).max(POSTGRES_INT4_MAX),
+});
+
+// The dashboard's numbers. No parameters at all: the window is a module const
+// where the queries live, and no control offers a choice.
+//
+// **Declared above `/:id` on purpose.** Express matches routes in the order
+// they are declared, so below it this path would be read as an id and answer
+// `400 invalid_params` — which is what `/stats` looks like to the schema above.
+router.get("/stats", async (_req, res) => {
+  res.json(await getTicketStats());
 });
 
 // One ticket, for the detail page. Behind the same `router.use(requireAuth)` as

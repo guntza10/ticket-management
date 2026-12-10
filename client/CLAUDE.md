@@ -15,6 +15,12 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   sortable header. **v9, not the v8 nearly every example online still shows:**
   `tableFeatures()` + `useTable()` + `<table.FlexRender>`, not `useReactTable()` +
   `flexRender()`. shadcn's own data-table docs are on v9 too
+- **recharts 3** behind shadcn's `chart.tsx` for the dashboard's one bar chart. Charts are
+  written as shadcn documents them — a `ChartConfig` plus recharts' own `<BarChart>`
+  children — not against recharts directly: the config is what maps a data key to a
+  `--color-<key>` variable and to a tooltip label. **Check the major version before
+  copying an example** — `client/package.json` is on recharts 3, and most tutorials are
+  still on 2
 - **better-auth** React client (`better-auth/react`)
 - **Vitest** + **React Testing Library** + `jest-dom` (component tests, jsdom)
 
@@ -515,6 +521,14 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
 
 - `src/pages/` — route pages (`LoginPage`, `HomePage`, `UsersPage`, `TicketsPage`,
   `TicketDetailPage`)
+  - **`HomePage` is the dashboard since 2026-12-10**, where it was a card saying
+    "You are signed in." It reads one query (`useTicketStats`) and arranges two children,
+    which is what a page is for; **the `<h1>Dashboard</h1>` is also the app's first real
+    page heading**, so the specs that used to look for that sentence now read
+    `getByRole("heading", { name: "Dashboard" })` — a stronger claim about the same thing,
+    and a reason not to assert a number there instead (the numbers depend on what the
+    database holds). The `CardTitle`-is-a-`div` row in the root `CLAUDE.md`'s Known gaps
+    is unchanged: every *other* page title is still not a heading.
 - `src/features/<domain>/` — everything that only one domain uses, e.g.
   `features/users/components/` (`CreateUserDialog`, `CreateUserForm`,
   `EditUserDialog`, `EditUserForm`, `DeleteUserDialog`, `UsersTable` plus its own
@@ -801,8 +815,28 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   2026-11-22), `get-agents.ts` (2026-11-24), `update-ticket.ts` (2026-11-24 as
   `assign-ticket.ts`, renamed 2026-11-26), since 2026-11-27 `get-replies.ts`
   (`useReplies` + `Reply` + `SenderType`) and `create-reply.ts` (`useCreateReply`),
-  `polish-reply.ts` (2026-12-02) and `summarize-ticket.ts` (2026-12-04), plus
+  `polish-reply.ts` (2026-12-02), `summarize-ticket.ts` (2026-12-04) and
+  `get-ticket-stats.ts` (2026-12-10), plus
   its own `query-key.ts` exporting `ticketKeys`.
+  - **`get-ticket-stats.ts` reads an endpoint whose answer is not a ticket**, and it still
+    belongs to this feature for the reason the key decides: `ticketKeys.stats()` sits under
+    `all()`, so every write already in this feature — a status, a category, an assignee —
+    refetches the dashboard with no mutation being touched. A `features/dashboard/` would
+    have had to either reach into `ticketKeys` or invent a key nothing invalidates.
+    **Two fields are `number | null` and the null is the value**, not a gap: with nothing
+    resolved there is no share to take and no duration to average, and a `0` in either
+    would draw as a measurement. The seconds stay seconds — the unit belongs to whoever
+    renders it.
+  - **`TicketStatsCards.tsx` and `TicketsPerDayChart.tsx`** are the dashboard's two
+    halves, both taking their data as props from the page. The tiles hold a local,
+    non-exported `StatCard` — the same pattern as `FilterSelect` and
+    `TicketFieldSelect`, for the same reason: five tiles in one row must change together. **Each component holds its own
+    skeleton**, because a skeleton that lives apart from the thing it stands in for is
+    free to drift from its shape.
+    The chart's `chartConfig` uses `theme: { light, dark }` rather than `color`, and that
+    is not a flourish: this theme's chart ramp is greyscale, so `--chart-1` is a light grey
+    that reads on the dark card and vanishes on the light one. One series, so **no
+    legend** — a legend naming the only thing on screen says nothing.
   - **`useSummarizeTicket(id, target)` takes the target as a hook argument**, not as the
     `mutate` argument the way `useUpdateTicket` takes its change — and the deviation is
     the point: the answer belongs to the target, so two panels on one page each hold
