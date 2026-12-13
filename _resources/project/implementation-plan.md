@@ -165,8 +165,11 @@ unfinished half named on the line itself
 > does not cover. **That is a weaker gate than a person and worth naming as such**: a
 > model deciding it may answer is not a person deciding it. Recorded here rather than
 > quietly deleted, because the note was a real decision and this is a real exception to
-> it. The model picks never happened either — every call in the repo is `gpt-5-nano`
-> through the Vercel AI SDK, which the course chose.
+> it. The model picks never happened either — every call in the repo goes through one
+> const in `server/src/tickets/model.ts`, which the course chose. It was `gpt-5-nano`
+> until 2026-12-13, when OpenAI deprecated it and all four features began failing every
+> attempt; it is `gpt-5.4-nano` now. Naming the model in prose is how that line came to
+> be wrong, so this one points at the const instead.
 
 ## Phase 6 — Email Integration 🟢
 

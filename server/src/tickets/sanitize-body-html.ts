@@ -97,3 +97,24 @@ export function sanitizeBodyHtml(html: string): string {
     FORBID_TAGS: [...FORBIDDEN_BODY_HTML_TAGS],
   });
 }
+
+// Elements that end a line of prose. Without a break after each one,
+// `<p>a</p><p>b</p>` reads back as `ab`.
+const BLOCK_ELEMENTS =
+  "address,article,aside,blockquote,br,div,figcaption,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,li,p,pre,section,table,td,tr";
+
+/**
+ * The readable text of an HTML mail part, for a delivery that carries no
+ * plain-text part of its own. Sanitised first, so what is parsed here is the
+ * same string the derived column holds rather than what arrived.
+ */
+export function htmlToText(html: string): string {
+  const container = window.document.createElement("div");
+  container.innerHTML = sanitizeBodyHtml(html);
+
+  for (const element of container.querySelectorAll(BLOCK_ELEMENTS)) {
+    element.after(window.document.createTextNode("\n"));
+  }
+
+  return (container.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}

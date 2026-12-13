@@ -1,9 +1,13 @@
 import { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import multer from "multer";
+import type { StorageEngine } from "multer";
 import { z } from "zod";
 import prisma from "../db.ts";
 import { enqueueAutoResolveTicket } from "./auto-resolve-queue.ts";
 import { enqueueClassifyTicket } from "./classify-queue.ts";
 import { sanitizeBodyHtml } from "./sanitize-body-html.ts";
+import { toInboundEmail } from "./sendgrid-inbound.ts";
 import { requireWebhookSecret } from "../require-webhook-secret.ts";
 import { hasNulByte } from "../../../core/schemas/no-nul-byte.ts";
 import { WEBHOOK_ANSWER_FIELDS } from "./ticket-fields.ts";
@@ -66,9 +70,9 @@ const EMAIL_HEADER_MAX_LENGTH = 998;
  * `<`-counting over hostile input, which is new security-relevant code to get
  * wrong for a threat model that has no deployment in it.
  *
- * 64 KiB rather than a rounder number: `express.json()` already refuses a body
- * over 100 KiB, so this leaves room for the rest of the payload while being
- * far above any support email a person writes by hand.
+ * 64 KiB is far above any support email a person writes by hand. multer's
+ * `fieldSize` below lets a field sixteen times this long through, so for HTML
+ * this is the bound that bites.
  */
 const BODY_HTML_MAX_LENGTH = 64 * 1024;
 
@@ -124,8 +128,59 @@ function looksLikeReply(subject: string) {
   return REPLY_PREFIX.test(subject);
 }
 
-router.post("/", async (req, res) => {
-  const parsed = inboundEmailSchema.safeParse(req.body);
+/**
+ * Attachments are read to the end and dropped. No column, no disk and no bucket
+ * holds one, so the only thing keeping the bytes could do is exhaust memory on
+ * a delivery a sender chose the size of.
+ */
+const discardAttachments: StorageEngine = {
+  _handleFile(_req, file, cb) {
+    file.stream.on("end", () => cb(null, {}));
+    file.stream.on("error", cb);
+    file.stream.resume();
+  },
+  _removeFile(_req, _file, cb) {
+    cb(null);
+  },
+};
+
+/**
+ * Multipart is the encoding a mail provider posts, and `express.json()`'s 100
+ * KiB ceiling does not reach it — a different content type takes a different
+ * parser, so every bound this request has is the one written here.
+ *
+ * `fieldSize` is multer's own default, spelled out so the number a long
+ * plain-text mail is measured against is visible beside the others.
+ */
+const upload = multer({
+  storage: discardAttachments,
+  limits: {
+    fields: 32,
+    fieldSize: 1024 * 1024,
+    files: 16,
+    fileSize: 30 * 1024 * 1024,
+    parts: 64,
+  },
+});
+
+// Every error is the delivery's, so none goes on to the error handler's 500. A
+// broken limit arrives as a `MulterError`, but a body cut short or sent without
+// a boundary is a plain `Error`, so testing the class would let those through.
+function parseMultipart(req: Request, res: Response, next: NextFunction) {
+  upload.any()(req, res, (err: unknown) => {
+    if (err) {
+      res.status(400).json({ error: "invalid_body" });
+      return;
+    }
+
+    next();
+  });
+}
+
+router.post("/", parseMultipart, async (req, res) => {
+  const parsed = inboundEmailSchema.safeParse(
+    toInboundEmail(req.body, BODY_HTML_MAX_LENGTH),
+  );
   if (!parsed.success) {
     res.status(400).json({ error: "invalid_body" });
     return;

@@ -396,12 +396,50 @@ Nobody should "fix" that route by adding `requireAuth`; it would refuse every de
   missing: a ticket *is* an email, so the ingestion point is the only writer. The
   planning docs promised a manual create form as a stand-in; the reference code never
   built one, and `_resources/project/implementation-plan.md` now says so.
-- **The request body is plain JSON** (`from`, `fromName`, `subject`, `body`,
-  `bodyHtml?`), which is the shape the reference project uses at this step. A real
-  provider posts `multipart/form-data`, so connecting one means adding a parser in front
-  of this schema — not changing it. `express.json()` parses only
-  `content-type: application/json`, so unlike the Better Auth handler this mount has no
-  ordering constraint.
+- **The request body is `multipart/form-data` with SendGrid's own field names**
+  (2026-12-13) — `from` carries the display name and the address together, and the two
+  bodies arrive as `text` and `html`. It was plain JSON (`from`, `fromName`, `subject`,
+  `body`, `bodyHtml?`) until then, and this bullet said a real provider would mean
+  *"adding a parser in front of this schema — not changing it"*. That is exactly what
+  happened: `src/tickets/sendgrid-inbound.ts` normalises one delivery into the shape
+  `inboundEmailSchema` validates, and the schema is untouched. It refuses nothing —
+  every field comes out a string, so the schema stays the one place that answers `400`.
+  `express.json()` leaves multipart unread for this router's parser, so the mount still
+  has no ordering constraint of the Better Auth handler's kind. A JSON body carrying the
+  same field names still makes a ticket, since nothing refuses the content type.
+  - **`multer` parses it, and every bound this request has is written at that call.**
+    `express.json()`'s 100 KiB ceiling does not reach a different content type, and
+    multer's own defaults are `Infinity` for `fileSize`, `files` and `parts` — which is
+    a thirty-megabyte delivery held in memory on the one thread the server has.
+    **Every** error from it is answered as `invalid_body`, not only a `MulterError`: a
+    body cut short or sent with no boundary arrives as a plain `Error`, and testing the
+    class let both through to the error handler's `500`. Measured through the route:
+    those two, a 1.1 MB field and a 31 MB attachment each answer `400`.
+  - **Attachments are read to the end and dropped**, by a storage engine that resumes
+    the stream and keeps nothing. No column, no disk and no bucket holds one, so
+    buffering them could only exhaust memory. A delivery carrying attachments is still a
+    ticket; what it loses is the files.
+  - **An HTML-only delivery is still a ticket**, and that is what `htmlToText` in
+    `sanitize-body-html.ts` exists for. A mail written in a formatting client carries no
+    `text` part, while `inboundEmailSchema` requires a non-empty `body` — so the words
+    are read out of the **sanitised** HTML, with a newline after each block element, or
+    `<p>a</p><p>b</p>` comes back as `ab`. Without it such a delivery is a `400`, which a
+    provider retries and then drops. Measured against a probe server: parsing a body full
+    of remote `src`/`href`/`poster` makes **zero** outbound requests, the same property
+    `sanitizeBodyHtml` was measured for.
+    **HTML over `BODY_HTML_MAX_LENGTH` is never parsed for it**, and that check has to be
+    in `toInboundEmail` because the fallback runs *before* the schema's `.max()`. Without
+    it, 98 KiB of nested `<div>`s with no `text` part held the server for 12.9 seconds and
+    then answered `500`; with it, `400` in 2ms.
+  - **A `text` part holding only whitespace is still the message.** The HTML fallback
+    runs only when it produces text of its own, so one space stays one space — the rule
+    this route already follows by neither trimming nor capping `body`, and what three
+    summary specs go red for when it is broken.
+  - **An `html` field sent empty is the same delivery as one carrying no `html` field**,
+    because multipart cannot tell the two apart. Both leave `bodyHtml` and
+    `bodyHtmlSanitized` null, which is the invariant a consumer's
+    `if (bodyHtmlSanitized === null)` branch assumes. The spec that used to assert `""`
+    in both columns asserts that pairing now.
 - **Three fields are absent from the schema on purpose, and zod strips rather than
   refuses them.** A body asking for `status: "closed"`, a `category` or an
   `assignedToId` gets a **new**, uncategorised, unassigned ticket instead of a 400 — the
@@ -1212,6 +1250,17 @@ the first that sends a **customer's** words to a third party. It takes
     with Phase 5's suggested reply the likeliest, since drafting a reply is the first job
     here that is not a reading of its input. Neither reviewer caught this; the user
     did.
+    - **The value is `"none"` since 2026-12-13, and the model is what changed it.**
+      OpenAI deprecated `gpt-5-nano`, and its successor refuses `"minimal"` outright —
+      `unsupported_value` on `reasoning.effort`, naming the five it does take
+      (`none`, `low`, `medium`, `high`, `xhigh`). So the union is per **model**, not per
+      provider, and the comment on it says so. The reason for the value is unchanged —
+      none of these jobs reasons — and `"none"` is what carries it now.
+    - **A worker's model failure is legible on the job row, not in the log.** Both
+      failures above left the ticket correct (`open`, no category, no reply) and the
+      process said nothing useful; `pgboss.job.output` held the provider's whole error,
+      including the sentence naming the supported values. That is the first place to
+      look when a queue is failing and nothing on screen says why.
   - **The trigger written here fired exactly as predicted.** This bullet read *"**No
     generate-and-refuse wrapper**: two callers is a guessed API, and Phase 5's remaining
     AI features are the trigger"* — auto-classify is one, so there were three callers of
@@ -1665,7 +1714,10 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   `update-user.ts` (the profile/password write behind `PATCH`) and `delete-user.ts`
   (the soft delete behind `DELETE`)
 - `src/tickets/` — the tickets module: `inbound-email.routes.ts` (the webhook's router,
-  its request schema and the duplicate guard), `tickets.routes.ts`
+  its multipart parser and limits, its request schema and the duplicate guard),
+  `sendgrid-inbound.ts` (one Inbound Parse delivery turned into the shape that schema
+  validates — the address and display name split apart, the two bodies chosen between;
+  it is the only file here that knows a provider's field names), `tickets.routes.ts`
   (`GET /api/tickets`, `GET /api/tickets/stats`, `GET /api/tickets/:id`,
   `PATCH /api/tickets/:id`, both reply
   routes — `GET` and `POST /api/tickets/:id/replies` — and
@@ -1677,7 +1729,8 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   allow-lists, together so the one column that may not travel is legible beside
   the answers that leave it out), `sanitize-body-html.ts` (what derives
   `bodyHtmlSanitized`; it never reads the raw column — `WEBHOOK_ANSWER_FIELDS` is
-  that column's only reader), `ticket-stats.ts` (the dashboard's counts, the one raw
+  that column's only reader — and since 2026-12-13 also `htmlToText`, which reuses the
+  one jsdom window this module opens rather than booting a second), `ticket-stats.ts` (the dashboard's counts, the one raw
   query in `src/` and the daily series — see **Tickets (dashboard stats)**),
   `polish-reply.ts`, `summarize-ticket.ts`,
   `classify-ticket.ts` and `auto-resolve-ticket.ts` (the **four** calls to a model

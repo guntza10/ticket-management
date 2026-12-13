@@ -102,8 +102,35 @@ export function postInboundEmail(
 
   return request.post(`${INBOUND_EMAIL_URL}${query}`, {
     headers: secret === null ? {} : { "x-webhook-secret": secret },
-    data: email,
+    multipart: toParseFields(email),
   });
+}
+
+/**
+ * The same email in the shape Inbound Parse posts: `multipart/form-data`, with
+ * the display name folded into `from` and the two bodies under `text` and
+ * `html`. Specs keep writing the five fields the ticket is made of, so what a
+ * provider's wire format is stays in one place.
+ */
+function toParseFields(email: Partial<InboundEmail> & Record<string, unknown>) {
+  const { from, fromName, subject, body, bodyHtml, ...extra } = email;
+  const fields: Record<string, string> = {};
+
+  if (from !== undefined || fromName !== undefined) {
+    fields.from =
+      fromName === undefined ? `${from}` : `${fromName} <${from ?? ""}>`;
+  }
+  if (subject !== undefined) fields.subject = `${subject}`;
+  if (body !== undefined) fields.text = `${body}`;
+  if (bodyHtml !== undefined) fields.html = `${bodyHtml}`;
+
+  // A spec sending `status` or `assignedToId` is proving the route ignores it,
+  // so the extra keys travel rather than being dropped on this side.
+  for (const [key, value] of Object.entries(extra)) {
+    fields[key] = `${value}`;
+  }
+
+  return fields;
 }
 
 /**

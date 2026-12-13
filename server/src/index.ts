@@ -62,8 +62,8 @@ app.use("/api/agents", agentsRouter);
 // calls it, the folder says what it touches.
 //
 // Order does not matter here the way it does for the Better Auth handler
-// above: express.json() parses only application/json, which is exactly what
-// this route accepts.
+// above: a delivery is multipart/form-data, which express.json() leaves unread
+// for the parser on this router.
 app.use("/api/webhooks/inbound-email", inboundEmailRouter);
 
 // Liveness, not readiness: it answers from the process alone and deliberately

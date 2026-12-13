@@ -93,8 +93,11 @@ over HTTP (`createUserViaApi`), and holds `ALLOWED_FIELDS`, the key set both
 spec, so Playwright does not collect them.
 
 `support/inbound-email.ts` does the same job for the webhook: `postInboundEmail` posts
-one email (with the secret, with a wrong one, or with none), `newInboundEmail` builds a
-complete body to spread and override, `newSubject`/`newSenderEmail` make both halves of
+one email (with the secret, with a wrong one, or with none) **as the
+`multipart/form-data` SendGrid's Inbound Parse sends**, folding the display name into
+`from` and the two bodies into `text` and `html` — so a spec goes on writing the five
+fields a ticket is made of and the provider's wire format stays in this one function.
+`newInboundEmail` builds a complete body to spread and override, `newSubject`/`newSenderEmail` make both halves of
 the duplicate guard's match unique per spec, and `ALLOWED_TICKET_FIELDS` is the key set
 the **webhook's** answers are checked against. `tickets-api.spec.ts` keeps its own,
 narrower `ALLOWED_TICKET_LIST_FIELDS` **inside the spec file**, deliberately: the two

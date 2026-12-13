@@ -248,12 +248,12 @@ test.describe("Inbound email webhook — creating a ticket", () => {
     expect(ticket.bodyHtmlSanitized).toBe("<p>hello</p>");
   });
 
-  // The invariant a consumer's `if (bodyHtmlSanitized === null)` branch will
-  // assume: the derived column is null **exactly** when the raw one is. It was
-  // not true in the first version — `?? null` for one column and truthiness for
-  // the other disagreed on `""`, which this route accepts because `bodyHtml` is
-  // only `.optional()`.
-  test("an empty html part leaves both columns agreeing", async ({
+  // An `html` field sent empty is the same delivery as one that carries no
+  // `html` field, because multipart cannot tell the two apart — so it lands on
+  // the invariant a consumer's `if (bodyHtmlSanitized === null)` branch will
+  // assume: the derived column is null **exactly** when the raw one is. The
+  // test below sends no field at all and is what this one is paired with.
+  test("an empty html part is the same as no html part", async ({
     request,
   }) => {
     const ticket = await sendEmailExpectingNewTicket(request, {
@@ -261,8 +261,8 @@ test.describe("Inbound email webhook — creating a ticket", () => {
       bodyHtml: "",
     });
 
-    expect(ticket.bodyHtml).toBe("");
-    expect(ticket.bodyHtmlSanitized).toBe("");
+    expect(ticket.bodyHtml).toBeNull();
+    expect(ticket.bodyHtmlSanitized).toBeNull();
   });
 
   test("writes no sanitised html when the email carries none", async ({
