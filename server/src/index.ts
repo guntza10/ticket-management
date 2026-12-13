@@ -17,6 +17,10 @@ import {
   createAutoResolveQueue,
   workAutoResolveTicket,
 } from "./tickets/auto-resolve-queue.ts";
+import {
+  createReplyEmailQueue,
+  workReplyEmail,
+} from "./tickets/reply-email-queue.ts";
 
 const app = express();
 
@@ -92,8 +96,8 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "internal_error" });
 });
 
-// All five before listen, so the first request cannot reach a route that sends
-// a job to a queue that does not exist yet. Top-level await: this file is ESM,
+// All of them before listen, so the first request cannot reach a route that
+// sends a job to a queue that does not exist yet. Top-level await: ESM here,
 // and a failure here should stop the process rather than leave it serving.
 //
 // Create-then-work per queue rather than all the creates and then all the
@@ -104,6 +108,8 @@ await createClassifyQueue();
 await workClassifyTicket();
 await createAutoResolveQueue();
 await workAutoResolveTicket();
+await createReplyEmailQueue();
+await workReplyEmail();
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

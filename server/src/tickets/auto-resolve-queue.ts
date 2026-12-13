@@ -1,6 +1,7 @@
 import prisma from "../db.ts";
 import { WORKER_TICKET_STATUSES } from "../../../core/schemas/tickets.ts";
 import { boss } from "../queue.ts";
+import { enqueueReplyEmail } from "./reply-email-queue.ts";
 import { autoResolveTicket } from "./auto-resolve-ticket.ts";
 
 const QUEUE_NAME = "auto-resolve-ticket";
@@ -94,7 +95,7 @@ async function runAutoResolveJob(ticketId: number): Promise<void> {
   // on the status write.** The array form cannot branch, so a ticket an agent
   // resolved during the call would have its status write refused by that
   // `WHERE` and the reply posted anyway.
-  await prisma.$transaction(async (tx) => {
+  const replyId = await prisma.$transaction(async (tx) => {
     const { count } = await tx.ticket.updateMany({
       where: { id: ticketId, status: "processing" },
       data: { status: "resolved" },
@@ -106,14 +107,37 @@ async function runAutoResolveJob(ticketId: number): Promise<void> {
         ticketId,
         "changed hands; reply dropped",
       );
-      return;
+      return null;
     }
 
     // `senderType: "system"` and no author: nobody wrote this.
-    await tx.reply.create({
+    const reply = await tx.reply.create({
       data: { body: answer.reply, senderType: "system", ticketId },
+      select: { id: true },
     });
+
+    return reply.id;
   });
+
+  if (replyId === null) {
+    return;
+  }
+
+  // After the transaction, never inside it: a job written in there is visible
+  // to the worker the moment pg-boss's own connection commits, so a rollback
+  // here would leave a mail going out about a reply no thread holds.
+  //
+  // **Caught rather than thrown, and the retry is the reason.** A rethrow
+  // would mark this job `failed` for a ticket that was read, paid for,
+  // answered and resolved — and `failed` is what tells a run that never
+  // decided from one that did. The attempt it buys cannot send the mail
+  // either: the claim above matches `new` or `processing`, and the status is
+  // `resolved` by now, so attempt two returns before reaching this line.
+  try {
+    await enqueueReplyEmail(replyId);
+  } catch (err) {
+    console.error("[auto-resolve] enqueue email failed for reply", replyId, err);
+  }
 }
 
 /** Starts the worker that drains the auto-resolve queue. Call once at boot. */

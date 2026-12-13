@@ -26,6 +26,8 @@
     "@ai-sdk/openai": "^4.0.126",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
+    "@sendgrid/client": "^8.1.6",
+    "@sendgrid/mail": "^8.1.6",
     "ai": "^7.0.185",
     "better-auth": "^1.6.23",
     "cors": "^2.8.6",

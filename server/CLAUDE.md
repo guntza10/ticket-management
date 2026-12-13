@@ -1539,12 +1539,66 @@ error code** — it takes no input, so there is nothing to refuse.
   for moving it into SQL (`date_trunc` + `generate_series`): a measured slow page, which is
   also when the `createdAt` index on the model stops being deferred.
 
+## Tickets (mailing a reply)
+
+Every reply this app writes is mailed to the address the ticket came from
+(2026-12-13), through a third queue — `send-reply-email`. **No endpoint was
+added and no error code**: the two existing writers enqueue, and
+`src/send-email.ts` makes the call.
+
+- **`src/send-email.ts` is at `src/` root, not in `src/tickets/`.** It reads no
+  table and names no resource — a caller hands it an address and two strings —
+  so by the folder rule it belongs to neither module, and the first thing
+  outside tickets that has to mail somebody imports it where it is. The queue
+  half *is* in `src/tickets/`, because its job reads a reply and its ticket.
+- **One queue serves both writers.** An agent's reply and the auto-resolve
+  worker's `system` reply are both replies, so the job is `{ replyId }` and the
+  worker decides what to do with it — the rule **Tickets (classifying)**
+  records, applied again: an attempt minutes later reads the row as it stands
+  rather than a snapshot. A `customer` reply returns early; nothing enqueues one
+  today, and the guard is there for the day the webhook's threading branch does.
+- **`setApiKey` resets `baseUrl`, so the statement order in `send-email.ts` is
+  load-bearing.** `Client.setApiKey` calls `setDefaultRequest('baseUrl', …)`
+  itself — measured both ways: key first keeps the dead port, key last restores
+  `api.sendgrid.com`. The file says so beside the two lines, because nothing
+  else can: no type, no lint rule and no test notices the swap, and what it
+  would cost is the E2E run mailing a real person every reply a spec posts.
+  **`setTimeout` does not reset it**, so it is free to sit last.
+- **`SENDGRID_BASE_URL` is the whole of the test guard**, the shape
+  `OPENAI_BASE_URL` already uses: `.env.test` points it at a port with nothing
+  on it, and no branch in the server decides anything. Measured on the E2E run —
+  16 send attempts, 16 `ECONNREFUSED 127.0.0.1:9`, none to `api.sendgrid.com`.
+- **The send has its own 15-second timeout**, set with `sgMail.setTimeout`,
+  because the library sets none: its `defaultRequest` carries no `timeout`
+  (measured), so a half-open connection would hold the job until pg-boss
+  expired it at 180s.
+- **A missing `SENDGRID_API_KEY` does not stop the server**, the decision
+  `OPENAI_API_KEY` records: what breaks is a background job that logs and
+  retries, and the provider's error lands on the job row.
+- **Both enqueues are caught and logged, never rethrown**, and for two different
+  reasons. In `POST /:id/replies` the catch *swallows* rather than changing the
+  answer — the only catch in that file that does — because the reply is
+  committed and refusing would have an agent post it twice. In the auto-resolve
+  worker a rethrow would mark `failed` a job that was read, paid for, answered
+  and resolved, which is the one signal telling a run that never decided from
+  one that did; and the attempt it buys cannot send the mail anyway, since the
+  claim matches `new`/`processing` and the status is `resolved` by then.
+- **Accepted is not delivered, and this app cannot tell the difference.**
+  `sgMail.send` resolves when SendGrid takes the message; a recipient server
+  that refuses it afterwards is recorded only in SendGrid's activity feed.
+  Measured 2026-12-13 against a real Gmail address: one reply `Delivered` (into
+  Spam), the next `Blocked` by `gmail-smtp-in.l.google.com` with
+  `550 5.7.40 … the From: header … isn't aligned with either the authenticated
+  SPF or DKIM organizational domain` — while both job rows read `completed`.
+  Known gaps carries what that costs and what would close it.
+
 ## Job queue (pg-boss)
 
 `pg-boss` 12 since 2026-12-07, holding its own tables in a **`pgboss` schema** of the
-same database. **Two queues since 2026-12-08** — `classify-ticket` and
-`auto-resolve-ticket`, one file each beside the other in `src/tickets/`, both enqueued by
-the same delivery and neither waiting on the other. The whole of why either exists is
+same database. **Three queues since 2026-12-13** — `classify-ticket` and `auto-resolve-ticket`, both
+enqueued by the same delivery and neither waiting on the other, plus
+`send-reply-email`, which is the first one a *person* starts (see **Tickets (mailing a
+reply)**). One file each beside the other in `src/tickets/`. The whole of why either exists is
 that a dangling promise dies with the process: the webhook used to answer `201` and then
 call the model with nothing recording that the work was owed, so a restart lost it
 silently and `category: null` could not be told apart from "the attempt failed".
@@ -1744,9 +1798,12 @@ summary route dials the same provider. See **Tickets (polishing a reply)** and
   `polishReplySchema` in `tickets.routes.ts` — **not** by `polish-reply.ts`, which takes
   only the call options, so "all three AI modules" is the wrong way to describe it) — see **Module layout** for why
   the routers are separate files
+- `src/send-email.ts` — one call to SendGrid and nothing about what it says; at root
+  because it reads no table (see **Tickets (mailing a reply)**)
 - `src/queue.ts` — the `PgBoss` instance and its `error` listener, nothing else (see
-  **Job queue (pg-boss)**); `src/tickets/classify-queue.ts` and
-  `src/tickets/auto-resolve-queue.ts` are the module halves — each holding one queue's
+  **Job queue (pg-boss)**); `src/tickets/classify-queue.ts`,
+  `src/tickets/auto-resolve-queue.ts` and `src/tickets/reply-email-queue.ts` are the
+  module halves — each holding one queue's
   name and options, its `enqueue*`, its `create*Queue` and its worker. Two files rather
   than one, because the two queues share nothing but the shape: different options would
   be a silent policy change if they sat in one object, and a worker moved to its own

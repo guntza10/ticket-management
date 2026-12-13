@@ -25,6 +25,7 @@ import {
   TICKET_LIST_FIELDS,
 } from "./ticket-fields.ts";
 import { polishReply } from "./polish-reply.ts";
+import { enqueueReplyEmail } from "./reply-email-queue.ts";
 import { getTicketStats } from "./ticket-stats.ts";
 import { visibleText } from "./prompt-text.ts";
 import {
@@ -708,6 +709,20 @@ router.post("/:id/replies", async (req, res) => {
       },
       select: REPLY_FIELDS,
     });
+
+    // Enqueued rather than sent here, and the reply is answered either way:
+    // mailing takes a network round trip to a third party, so posting a reply
+    // would wait on it and fail on it — for work the row already records.
+    //
+    // The catch swallows instead of changing the answer, which no other catch
+    // in this file does: the reply is committed by now, so refusing would have
+    // an agent post it twice. What it costs is a customer who is never written
+    // to while the thread says they were — a Known-gaps row rather than a 500.
+    try {
+      await enqueueReplyEmail(reply.id);
+    } catch (err) {
+      console.error("[reply-email] enqueue failed for reply", reply.id, err);
+    }
 
     res.status(201).json({ reply });
   } catch (err) {
