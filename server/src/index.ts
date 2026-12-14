@@ -1,4 +1,5 @@
 import express from "express";
+import * as Sentry from "@sentry/node";
 import type { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
@@ -79,6 +80,11 @@ app.use("/api/webhooks/inbound-email", inboundEmailRouter);
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
+
+// Reports an error and passes it on, so what a caller receives is still the
+// JSON the handler below answers with. Measured: a route that throws still
+// answers {"error":"internal_error"} with this in front of it.
+Sentry.setupExpressErrorHandler(app);
 
 // Last in the chain on purpose: Express only reaches an error handler after
 // every route above has passed on the error, and it recognises one by its

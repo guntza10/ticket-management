@@ -289,8 +289,13 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   a call without the session cookie answers 401, and setting that per call is what gets
   forgotten on one endpoint out of twenty. axios also rejects on 4xx/5xx where `fetch`
   resolves, so there is no `response.ok` check to write. `API_URL` is still exported
-  because the auth client reads it — don't re-read `VITE_API_URL` anywhere else, or half
-  the app can end up on a different server (`.env` gitignored, `.env.example` committed).
+  because the auth client reads it, and `instrument.ts` does too — `tracePropagationTargets`
+  has to name the API by origin, since Sentry matches a regex target against the pathname
+  only for a same-origin request and this API never is one (5173 against 3000 in dev, 5174
+  against 3001 in the E2E run). **Don't re-read `VITE_API_URL` anywhere else**, or half the
+  app can end up on a different server — on a fresh clone with no `.env` that showed up as
+  tracing silently sending no header, which is a failure nobody sees until they go looking
+  for a trace that is not there (`.env` gitignored, `.env.example` committed).
 - **Data fetching:** `useQuery`, not `useState` + `useEffect`. The `queryClient` is
   created at module scope in `main.tsx` so the cache outlives any component. Forward the
   `signal` React Query passes the query function straight to axios — React Query aborts
@@ -974,6 +979,21 @@ pages/                  →  features/ · components/ · lib/
 features/<domain>/      →  components/ · lib/   (not a page, not a sibling feature)
 components/ lib/ test/  →  nothing above them
 ```
+
+- **`src/instrument.ts` sits outside those three layers on purpose.** It holds
+  `Sentry.init` and `main.tsx` imports it on the first line, ahead of every other
+  import, because the SDK wraps `fetch`, `history` and the console as it initialises.
+  It is not in `lib/`: nothing imports it for a value, and a file whose whole job is a
+  side effect at a fixed moment reads wrong beside modules that export functions.
+  **Tracing needs a second piece in `App.tsx`, and the first version of this shipped
+  without it:** `reactRouterBrowserTracingIntegration()` registers the instrumentation,
+  but declarative mode holds its route table in JSX rather than in a router object, so
+  `wrapReactRouterRouting(Routes)` is what hands Sentry the matched path. Both are
+  needed; with only the integration, every pageload reached Sentry named `Pageload`
+  and no navigation was recorded at all. Both come from `@sentry/react/react-router`,
+  the subpath that resolves react-router's hooks itself — the main entry's
+  `reactRouterV7BrowserTracingIntegration`, which takes those four hooks as options,
+  is marked `@deprecated` in the installed SDK.
 
 - **Start in the feature.** A component, a hook or a schema used by one domain lives in
   `features/<domain>/`, not in `components/`. It moves to `components/` the day a second

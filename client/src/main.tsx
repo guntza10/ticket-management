@@ -1,7 +1,10 @@
+import './instrument.ts'
+
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import * as Sentry from '@sentry/react'
 import './index.css'
 import App from './App.tsx'
 import { shouldRetryRequest } from './lib/api.ts'
@@ -19,7 +22,16 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: shouldRetryRequest } },
 })
 
-createRoot(document.getElementById('root')!).render(
+// React 19's error hooks, which hand Sentry the component stack as well as
+// the error. Measured: an uncaught render error reaches Sentry without these.
+// onCaughtError fires only from an error boundary, and there is none yet.
+const root = createRoot(document.getElementById('root')!, {
+  onUncaughtError: Sentry.reactErrorHandler(),
+  onCaughtError: Sentry.reactErrorHandler(),
+  onRecoverableError: Sentry.reactErrorHandler(),
+})
+
+root.render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>

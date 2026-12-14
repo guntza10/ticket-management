@@ -1,4 +1,5 @@
 import { Routes, Route } from "react-router";
+import { wrapReactRouterRouting } from "@sentry/react/react-router";
 import LoginPage from "./pages/LoginPage.tsx";
 import HomePage from "./pages/HomePage.tsx";
 import TicketsPage from "./pages/TicketsPage.tsx";
@@ -6,9 +7,14 @@ import TicketDetailPage from "./pages/TicketDetailPage.tsx";
 import UsersPage from "./pages/UsersPage.tsx";
 import ProtectedRoute from "./components/ProtectedRoute.tsx";
 
+// The route table is JSX, so the tracing integration cannot read it off a
+// router object and this wrapper is what hands Sentry the matched path.
+// Measured: without it a pageload arrived named "Pageload", a navigation never.
+const SentryRoutes = wrapReactRouterRouting(Routes);
+
 export default function App() {
   return (
-    <Routes>
+    <SentryRoutes>
       <Route path="/login" element={<LoginPage />} />
       <Route
         path="/"
@@ -47,6 +53,6 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-    </Routes>
+    </SentryRoutes>
   );
 }

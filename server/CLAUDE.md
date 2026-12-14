@@ -57,6 +57,16 @@ Express 5 + TypeScript API on Node 24. Shared, monorepo-level rules live in
 
 ## Module layout
 
+- **`src/instrument.ts` is the one file here that may import nothing of the app's, and
+  it is not wiring.** It holds `Sentry.init`, and it is loaded by a flag on the node
+  command (`--import`) rather than by any file importing it — because the SDK
+  instruments a library by wrapping it, and ESM evaluates every import of a file before
+  that file's first statement, so a top-level import inside the entry point would still
+  run after express and Prisma had loaded. Anything it imported would be loaded ahead of
+  the wrapping too, which is why it reads `process.env` directly instead of `config.ts`.
+  Adding a flag to `dev` means adding it to `start` and `start:test` as well, or the
+  E2E run and a plain start load an uninstrumented process.
+
 - **An API resource is a folder, not a layer.** Everything about `/api/users` — its
   router and the logic behind it — lives in `src/users/`. The alternative (a `routes/`
   folder beside a `services/` folder) scatters one feature across several directories,
