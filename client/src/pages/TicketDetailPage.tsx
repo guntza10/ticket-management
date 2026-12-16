@@ -6,7 +6,7 @@ import TicketDetailCard from "@/features/tickets/components/TicketDetailCard";
 import { ticketListLink } from "@/features/tickets/detail-link";
 import BackLink from "@/components/BackLink";
 import ErrorMessage from "@/components/ErrorMessage";
-import NavBar from "@/components/NavBar";
+import AppShell from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 // One ticket: one query, and an arrangement of what came back.
@@ -42,13 +42,11 @@ export default function TicketDetailPage() {
   const { data: ticket, isPending, error } = useTicket(id);
 
   return (
-    <div className="min-h-screen bg-muted">
-      <NavBar />
-      <main className="mx-auto max-w-4xl p-6">
-        <BackLink to={ticketListLink(state)}>Back to tickets</BackLink>
-        <ErrorMessage error={error} notFoundMessage="Ticket not found." />
-        <TicketDetailCard ticket={ticket} isPending={isPending} />
-        {/* **The conversation, written out here rather than behind a component
+    <AppShell width="reading">
+      <BackLink to={ticketListLink(state)}>Back to tickets</BackLink>
+      <ErrorMessage error={error} notFoundMessage="Ticket not found." />
+      <TicketDetailCard ticket={ticket} isPending={isPending} />
+      {/* **The conversation, written out here rather than behind a component
             of its own.** It is a `Card` around the thread and the form and
             nothing else — no state, no branch of its own, one caller — so a
             file for it would be the same JSX somewhere less convenient. The
@@ -63,26 +61,25 @@ export default function TicketDetailPage() {
             one. Two spellings of the same id (a `/tickets/007` URL) would leave
             a posted reply invisible until a reload. Passing one variable to both
             children at one call site is what makes that impossible. */}
-        {ticket && (
-          <Card className="mt-6">
-            <CardHeader>
-              {/* A `CardTitle` renders a div, not a heading. Left as it is: a
+      {ticket && (
+        <Card className="mt-6">
+          <CardHeader>
+            {/* A `CardTitle` renders a div, not a heading. Left as it is: a
                   real <h2> here would be the only heading on the page, so a
                   screen reader's heading list would offer "Conversation" and
                   not the ticket's subject. */}
-              <CardTitle>Conversation</CardTitle>
-            </CardHeader>
-            {/* The thread above the box, oldest first, so posting reads as
+            <CardTitle>Conversation</CardTitle>
+          </CardHeader>
+          {/* The thread above the box, oldest first, so posting reads as
                 adding to the bottom of what is already there. */}
-            <CardContent className="space-y-6">
-              <ReplyThread ticketId={id} senderName={ticket.senderName} />
-              <div className="border-t pt-4">
-                <ReplyForm ticketId={id} />
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </main>
-    </div>
+          <CardContent className="space-y-6">
+            <ReplyThread ticketId={id} senderName={ticket.senderName} />
+            <div className="border-t pt-4">
+              <ReplyForm ticketId={id} />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </AppShell>
   );
 }

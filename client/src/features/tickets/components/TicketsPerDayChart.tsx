@@ -15,13 +15,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DailyTicketVolume } from "../api/get-ticket-stats";
 
-// `theme` rather than `color` because this theme's chart ramp is greyscale:
-// `--chart-1` is a light grey that reads on a dark card and nearly vanishes on
-// a light one, so each mode takes the step that contrasts with its own surface.
+// One colour for both modes: `--chart-1` is the ink in the light theme and a
+// light grey in the dark one, so it contrasts with the card either way.
 const chartConfig = {
   tickets: {
     label: "Tickets",
-    theme: { light: "var(--chart-3)", dark: "var(--chart-1)" },
+    color: "var(--chart-1)",
   },
 } satisfies ChartConfig;
 

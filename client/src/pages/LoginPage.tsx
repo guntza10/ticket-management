@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Navigate, useNavigate } from "react-router";
+import { Headset } from "lucide-react";
 import { signIn, useSession } from "@/lib/auth-client";
 import ErrorDialog from "@/components/ErrorDialog";
 import PasswordInput from "@/components/PasswordInput";
@@ -73,7 +74,10 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted p-4">
+    <div className="bg-muted flex min-h-screen flex-col items-center justify-center gap-6 p-4">
+      <span className="bg-primary text-primary-foreground grid size-10 place-items-center rounded-lg">
+        <Headset className="size-5" />
+      </span>
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>Sign in</CardTitle>

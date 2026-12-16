@@ -117,6 +117,10 @@ export const ticketColumns = columnHelper.columns([
     meta: { skeletonWidth: "w-20" },
     header: "Created",
     sortDescFirst: true,
-    cell: ({ row }) => new Date(row.original.createdAt).toLocaleDateString(),
+    cell: ({ row }) => (
+      <span className="tabular-nums">
+        {new Date(row.original.createdAt).toLocaleDateString()}
+      </span>
+    ),
   }),
 ]);

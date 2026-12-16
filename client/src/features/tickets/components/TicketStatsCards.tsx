@@ -4,8 +4,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { cn } from "cn";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TicketStats } from "../api/get-ticket-stats";
+import { toneFillClass, type Tone } from "../tones";
 
 /**
  * Seconds as the longest two units that say something — `3d 4h`, `2h 15m`,
@@ -34,23 +36,34 @@ function formatDuration(seconds: number): string {
  *
  * Local and not exported because the five tiles below are the same markup five
  * times and must change together. `hint` exists because two of them have to say
- * what their number is a measure of.
+ * what their number is a measure of, and `tone` because two of them count a
+ * status the ticket list draws in that colour.
  */
 function StatCard({
   label,
   value,
   hint,
+  tone,
   isPending,
 }: {
   label: string;
   value: string | undefined;
   hint?: string;
+  tone?: Tone;
   isPending: boolean;
 }) {
   return (
     <Card>
       <CardHeader>
-        <CardDescription>{label}</CardDescription>
+        <CardDescription className="flex items-center gap-2">
+          {tone && (
+            <span
+              aria-hidden
+              className={cn("size-2 rounded-full", toneFillClass[tone])}
+            />
+          )}
+          {label}
+        </CardDescription>
         {isPending ? (
           <Skeleton className="h-7 w-16" />
         ) : (
@@ -90,11 +103,13 @@ export default function TicketStatsCards({
       <StatCard
         label="Open tickets"
         value={stats?.openTickets.toLocaleString()}
+        tone="open"
         isPending={isPending}
       />
       <StatCard
         label="Resolved by AI"
         value={stats?.resolvedByAi.toLocaleString()}
+        tone="ai"
         isPending={isPending}
       />
       {/* These two are the only tiles whose number can be absent once the

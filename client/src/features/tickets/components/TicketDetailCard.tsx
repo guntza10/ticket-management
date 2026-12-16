@@ -100,7 +100,7 @@ export default function TicketDetailCard({
           </div>
           <div className={MESSAGE_BLOCK}>
             <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full rounded-md" />
             {/* The summarize button, at `size="sm"`'s height. */}
             <Skeleton className="h-7 w-44" />
           </div>
@@ -230,7 +230,11 @@ export default function TicketDetailCard({
             naming the sender beside it. */}
         <div className={MESSAGE_BLOCK}>
           <p className="text-muted-foreground text-sm">Message</p>
-          <TicketBody ticket={ticket} />
+          {/* A tinted, bordered box so the customer's own markup reads as
+              quoted mail rather than as part of the app around it. */}
+          <div className="bg-muted/50 rounded-md border p-4">
+            <TicketBody ticket={ticket} />
+          </div>
           {/* This card holds no URL id, and the request below is keyed by
               nothing, so either spelling of the id reaches the same row. */}
           <TicketSummaryPanel ticketId={String(ticket.id)} target="message" />

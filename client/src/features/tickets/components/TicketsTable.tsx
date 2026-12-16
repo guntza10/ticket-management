@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -21,6 +22,7 @@ import TablePagination from "@/components/TablePagination";
 import { ticketColumns, ticketTableFeatures } from "./columns";
 import { ticketDetailLink } from "../detail-link";
 import type { TicketRow } from "../api/get-tickets";
+import { statusTone, toneFillClass } from "../tones";
 
 // What a header announces to a screen reader. `aria-sort` has its own
 // vocabulary, so the two spellings are paired here once instead of inside the
@@ -257,8 +259,22 @@ export default function TicketsTable({
                   navigate(to, { state });
                 }}
               >
-                {row.getAllCells().map((cell) => (
-                  <TableCell key={cell.id}>
+                {row.getAllCells().map((cell, index) => (
+                  <TableCell
+                    key={cell.id}
+                    className={index === 0 ? "relative" : undefined}
+                  >
+                    {/* The row's status as a stripe down its left edge, so the
+                        queue can be read by colour before any word is. */}
+                    {index === 0 && (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "absolute inset-y-0 left-0 w-[3px]",
+                          toneFillClass[statusTone[row.original.status]],
+                        )}
+                      />
+                    )}
                     <table.FlexRender cell={cell} />
                   </TableCell>
                 ))}

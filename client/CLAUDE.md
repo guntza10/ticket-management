@@ -48,7 +48,8 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   runs oxlint + `tsc` on every `.ts`/`.tsx` edit and reports failures back — write it
   clean the first time (no `any`, no unused, prefer `const`).
 - **Tailwind v4:** CSS-first (`@import "tailwindcss"` in `src/index.css`; no
-  `tailwind.config.js`). Theme tokens (OKLCH, light/dark) live in `src/index.css`.
+  `tailwind.config.js`). Theme tokens (light/dark) live in `src/index.css`, including four `--tone-*` colours
+  that mark a ticket's status — mapped from `TicketStatus` in `features/tickets/tones.ts`.
   **Always write full class names** — never build class strings dynamically (they get
   purged silently).
 - **shadcn/ui:**
@@ -532,8 +533,9 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     page heading**, so the specs that used to look for that sentence now read
     `getByRole("heading", { name: "Dashboard" })` — a stronger claim about the same thing,
     and a reason not to assert a number there instead (the numbers depend on what the
-    database holds). The `CardTitle`-is-a-`div` row in the root `CLAUDE.md`'s Known gaps
-    is unchanged: every *other* page title is still not a heading.
+    database holds). `/tickets` and `/users` gained the same `<h1>` when the pages moved
+    into `AppShell`; `/tickets/:id` still titles itself with a `CardTitle`, which the
+    Known-gaps row in the root `CLAUDE.md` covers.
 - `src/features/<domain>/` — everything that only one domain uses, e.g.
   `features/users/components/` (`CreateUserDialog`, `CreateUserForm`,
   `EditUserDialog`, `EditUserForm`, `DeleteUserDialog`, `UsersTable` plus its own
@@ -614,14 +616,17 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     `.map()` it would render as `refund_request` and nothing would complain.
     The `Badge` variant stayed in `columns.tsx` until 2026-11-22 on the reasoning that it
     is a class, nothing asserts it, and the dropdowns do not draw badges. **The detail
-    page made that false** — it draws the same badge, so the variant map and the label
+    page made that false** — it draws the same badge, so the colour and the label
     lookup moved together into `StatusBadge.tsx`, and `CategoryBadge.tsx` took the em
     dash for an unclassified ticket with it so the table and the page cannot disagree
     about what "nobody has classified this" looks like. `labels.ts` is no longer the only
     thing at the feature root either: `detail-link.ts` joined it, holding the one shape
     `SubjectCell`, `TicketsTable` and `TicketDetailPage` must agree on — the path
     `/tickets/:id` and the `{ from }` state that carries the list's query to the page and
-    back.
+    back. **`tones.ts` is the third**: it maps each status to one of four colours, and
+    the badge, the row's stripe and the dashboard's tile dots all read it. `StatusBadge`
+    draws its own pill rather than a `Badge` with colour classes on it, because shadcn's
+    variants have no colour per status and this file's rule is not to restyle them.
   - **`useDebouncedSearch` — refused for now** (2026-11-19), raised by
     `clean-code-reviewer` and it genuinely scores: the draft, the timer, the latest-ref
     and the URL sync are ~25 lines that can each be wrong on their own (Q2), and the
@@ -734,8 +739,12 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     back `undefined`. Spelled with underscores so a future status called `all` could not
     collide with it.
 - `src/components/` — components **two or more** features or pages use
-  (`NavBar`, `ProtectedRoute`, `ErrorDialog`, `ErrorMessage`, `BackLink`,
+  (`AppShell`, `NavBar`, `ProtectedRoute`, `ErrorDialog`, `ErrorMessage`, `BackLink`,
   `PasswordInput`, `TablePagination`); `src/components/ui/` — shadcn (generated)
+  - **`AppShell` is the frame every signed-in page sits in** — `NavBar` as a sidebar from
+    `md` up (a top bar below it) and a padded column. Four pages wrote that frame out
+    by hand before it existed. Its one prop, `width`, is there because the pages disagree:
+    lists and the dashboard take `wide`, one ticket takes `reading`.
   - **`ErrorMessage` is the clearest case this folder has of the rule working
     late rather than early** (2026-11-27). The same line —
     `{error && <p className="text-destructive mb-4">{error.message}</p>}` — was
@@ -838,10 +847,9 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     `TicketFieldSelect`, for the same reason: five tiles in one row must change together. **Each component holds its own
     skeleton**, because a skeleton that lives apart from the thing it stands in for is
     free to drift from its shape.
-    The chart's `chartConfig` uses `theme: { light, dark }` rather than `color`, and that
-    is not a flourish: this theme's chart ramp is greyscale, so `--chart-1` is a light grey
-    that reads on the dark card and vanishes on the light one. One series, so **no
-    legend** — a legend naming the only thing on screen says nothing.
+    The chart's `chartConfig` uses one `color`, `--chart-1`, which is the ink in the light
+    theme and a light grey in the dark one, so it contrasts with the card in both. One
+    series, so **no legend** — a legend naming the only thing on screen says nothing.
   - **`useSummarizeTicket(id, target)` takes the target as a hook argument**, not as the
     `mutate` argument the way `useUpdateTicket` takes its change — and the deviation is
     the point: the answer belongs to the target, so two panels on one page each hold

@@ -1,5 +1,6 @@
+import { cn } from "cn";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useReplies, type Reply } from "../api/get-replies";
+import { useReplies, type Reply, type SenderType } from "../api/get-replies";
 import TicketSummaryPanel from "./TicketSummaryPanel";
 import { senderTypeLabel } from "../labels";
 
@@ -16,6 +17,14 @@ function writerName(reply: Reply, customerName: string) {
   if (reply.senderType === "customer") return customerName;
   return null;
 }
+
+// A rule down each reply's left edge, coloured by who wrote it. `system` takes
+// the AI tone the ticket list uses for the worker's statuses.
+const SENDER_EDGE: Record<SenderType, string> = {
+  customer: "border-muted-foreground/40",
+  agent: "border-primary",
+  system: "border-tone-ai",
+};
 
 /**
  * One message on the thread.
@@ -57,13 +66,7 @@ function ReplyItem({
   const side = senderTypeLabel[reply.senderType];
 
   return (
-    // Layout and sizing only, per the shadcn rule. The customer side gets a
-    // rule down its left edge so the two sides of the conversation are
-    // distinguishable at a glance; `pl-3` on both so the text lines up either
-    // way rather than shifting by the border's width.
-    <div
-      className={reply.senderType === "customer" ? "border-l-2 pl-3" : "pl-3"}
-    >
+    <div className={cn("border-l-2 pl-3", SENDER_EDGE[reply.senderType])}>
       <p className="text-muted-foreground text-xs">
         {name === null ? side : `${name} · ${side}`} ·{" "}
         {new Date(reply.createdAt).toLocaleString()}
@@ -132,7 +135,7 @@ export default function ReplyThread({
     return (
       <div className="space-y-4">
         {[0, 1].map((row) => (
-          <div key={row} className="space-y-1 pl-3">
+          <div key={row} className="space-y-1 border-l-2 border-transparent pl-3">
             <Skeleton className="h-3 w-48" />
             <Skeleton className="h-4 w-full" />
           </div>
