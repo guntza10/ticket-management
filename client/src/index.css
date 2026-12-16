@@ -19,7 +19,7 @@ body,
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans Thai', sans-serif;
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans Thai", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -51,6 +51,8 @@ body,
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-quoted: var(--quoted);
+  --color-quoted-foreground: var(--quoted-foreground);
   --color-tone-open: var(--tone-open);
   --color-tone-ai: var(--tone-ai);
   --color-tone-resolved: var(--tone-resolved);
@@ -87,6 +89,10 @@ body,
   --ring: #1e3a5f;
   /* One tone per thing an agent decides on: open needs a person, ai is the
      worker's, resolved is done, closed is out of the queue. */
+  /* A customer's own HTML, which may set its own colours and usually assumes
+     a white page, so this surface is the same in both themes. */
+  --quoted: #ffffff;
+  --quoted-foreground: #18212f;
   --tone-open: #b45309;
   --tone-ai: #6d28d9;
   --tone-resolved: #15803d;
@@ -108,44 +114,56 @@ body,
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: #0f1722;
+  --foreground: #e6edf5;
+  --card: #16202e;
+  --card-foreground: #e6edf5;
+  --popover: #16202e;
+  --popover-foreground: #e6edf5;
+  /* Light-on-dark, the way shadcn's own dark theme inverts primary: a button
+     keeps its weight on this background only by being the lighter of the two. */
+  --primary: #8fb3dd;
+  --primary-foreground: #0f1722;
+  --secondary: #1e2b3d;
+  --secondary-foreground: #e6edf5;
+  --muted: #1a2433;
+  --muted-foreground: #93a3b8;
+  --accent: #1e2b3d;
+  --accent-foreground: #e6edf5;
   --destructive: oklch(0.704 0.191 22.216);
+  --border: #27334a;
+  --input: #2e3b52;
+  --ring: #8fb3dd;
+  --quoted: #ffffff;
+  --quoted-foreground: #18212f;
+  /* Lightened from the light theme's four: the same hues, raised until they
+     read on a dark card instead of sinking into it. */
   --tone-open: #f2b45c;
   --tone-ai: #a98bf5;
   --tone-resolved: #5cc48f;
   --tone-closed: #94a3b8;
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --chart-1: #8fb3dd;
+  --chart-2: #6d8fbd;
+  --chart-3: #51709c;
+  --chart-4: #3a547a;
+  --chart-5: #273b59;
+  --sidebar: #16202e;
+  --sidebar-foreground: #e6edf5;
+  --sidebar-primary: #8fb3dd;
+  --sidebar-primary-foreground: #0f1722;
+  --sidebar-accent: #1e2b3d;
+  --sidebar-accent-foreground: #e6edf5;
+  --sidebar-border: #27334a;
+  --sidebar-ring: #8fb3dd;
 }
 
 @layer base {
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
   * {
     @apply border-border outline-ring/50;
   }

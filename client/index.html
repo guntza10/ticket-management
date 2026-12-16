@@ -5,6 +5,24 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ticket Management</title>
+    <script>
+      // Inline, and before the stylesheet's first paint: React setting this
+      // class on mount would show one frame of the light theme to somebody who
+      // chose dark, which is the flash every theme switcher is judged on.
+      // A stored choice wins; with none, the operating system decides.
+      (function () {
+        try {
+          var stored = localStorage.getItem("theme");
+          var dark = stored
+            ? stored === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (error) {
+          // Storage can throw where cookies are blocked. The light theme is
+          // already what the stylesheet gives, so there is nothing to undo.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -5,7 +5,9 @@ import type { NavLinkRenderProps } from "react-router";
 import { cn } from "cn";
 import { signOut, useSession } from "@/lib/auth-client";
 import ErrorDialog from "@/components/ErrorDialog";
+import ThemeToggle from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { PAGE_WIDTH, type PageWidth } from "@/components/page-width";
 
 // Every nav link styles itself the same way, so the callback is written once.
 //
@@ -25,7 +27,9 @@ const navLinkClass = ({ isActive }: NavLinkRenderProps) =>
   );
 
 // Rendered only inside a protected route, so a session is guaranteed here.
-export default function NavBar() {
+// `width` comes from AppShell and is the measure of the page under this bar —
+// see `page-width.ts` for why the two share one value.
+export default function NavBar({ width }: { width: PageWidth }) {
   const navigate = useNavigate();
   const { data: session } = useSession();
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -54,24 +58,29 @@ export default function NavBar() {
   }
 
   return (
-    // A top bar on a phone, a column down the left from `md` up: the list
-    // pages are wide tables, and a sidebar gives them the full width back.
-    <header className="bg-sidebar text-sidebar-foreground border-b md:sticky md:top-0 md:flex md:h-screen md:w-56 md:shrink-0 md:flex-col md:border-r md:border-b-0">
-      <nav className="flex items-center justify-between gap-4 p-3 md:flex-1 md:flex-col md:items-stretch md:justify-start md:p-4">
+    // Sticky, because the pages under it are long: a list of ten rows with a
+    // footer, and a conversation with no fixed length.
+    <header className="bg-background sticky top-0 z-10 border-b">
+      <nav
+        className={cn(
+          "mx-auto flex items-center gap-2 p-3 sm:gap-4 sm:px-6 lg:px-8",
+          PAGE_WIDTH[width],
+        )}
+      >
         {/* The app name doubles as the way home — the only route every
             signed-in user can reach, so it needs no role check. */}
         <Link
           to="/"
-          className="flex items-center gap-2 font-semibold hover:opacity-80 md:mb-6 md:px-1"
+          className="flex shrink-0 items-center gap-2 font-semibold hover:opacity-80"
         >
           <span className="bg-primary text-primary-foreground grid size-7 place-items-center rounded-md">
             <Headset className="size-4" />
           </span>
-          {/* sr-only on a phone rather than removed, so the link keeps its
+          {/* sr-only rather than removed on a phone, so the link keeps its
               name when only the mark shows. */}
           <span className="max-sm:sr-only">Ticket Management</span>
         </Link>
-        <div className="flex items-center gap-1 md:flex-col md:items-stretch">
+        <div className="flex items-center gap-1">
           {/* Ungated, and note where it sits: *outside* the admin check
               below. Every signed-in role works tickets, so there is nothing to
               hide — dropping this inside that conditional is the mistake to
@@ -89,10 +98,11 @@ export default function NavBar() {
             </NavLink>
           )}
         </div>
-        <div className="flex items-center gap-3 md:mt-auto md:flex-col md:items-stretch md:border-t md:pt-4">
-          <span className="text-muted-foreground hidden truncate text-sm sm:inline md:px-1">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
+          <span className="text-muted-foreground hidden truncate text-sm md:inline">
             {session?.user.name}
           </span>
+          <ThemeToggle />
           <Button variant="outline" size="sm" onClick={handleLogout}>
             <LogOut />
             <span className="max-sm:sr-only">Log out</span>

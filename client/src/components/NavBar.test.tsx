@@ -42,7 +42,9 @@ function renderNavBar() {
   render(
     <MemoryRouter initialEntries={["/"]}>
       <Routes>
-        <Route path="/" element={<NavBar />} />
+        {/* `width` is the measure of the page under the bar; every test here
+            is about signing out, so either value would do. */}
+        <Route path="/" element={<NavBar width="wide" />} />
         <Route path="/login" element={<p>{LOGIN}</p>} />
       </Routes>
     </MemoryRouter>,
@@ -80,7 +82,9 @@ describe("NavBar — signing out", () => {
     // rather than looking at a dialog over a blank route.
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
 
-    expect(await screen.findByRole("button", { name: "Log out" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Log out" }),
+    ).toBeVisible();
     expect(screen.queryByText(LOGIN)).toBeNull();
   });
 

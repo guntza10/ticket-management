@@ -230,11 +230,10 @@ export default function TicketDetailCard({
             naming the sender beside it. */}
         <div className={MESSAGE_BLOCK}>
           <p className="text-muted-foreground text-sm">Message</p>
-          {/* A tinted, bordered box so the customer's own markup reads as
-              quoted mail rather than as part of the app around it. */}
-          <div className="bg-muted/50 rounded-md border p-4">
-            <TicketBody ticket={ticket} />
-          </div>
+          {/* The box around the message belongs to `TicketBody`, not here:
+              which surface is safe depends on whether the body is plain text
+              or a stranger's HTML, and that branch is in there. */}
+          <TicketBody ticket={ticket} />
           {/* This card holds no URL id, and the request below is keyed by
               nothing, so either spelling of the id reaches the same row. */}
           <TicketSummaryPanel ticketId={String(ticket.id)} target="message" />

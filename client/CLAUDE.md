@@ -48,8 +48,20 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
   runs oxlint + `tsc` on every `.ts`/`.tsx` edit and reports failures back — write it
   clean the first time (no `any`, no unused, prefer `const`).
 - **Tailwind v4:** CSS-first (`@import "tailwindcss"` in `src/index.css`; no
-  `tailwind.config.js`). Theme tokens (light/dark) live in `src/index.css`, including four `--tone-*` colours
-  that mark a ticket's status — mapped from `TicketStatus` in `features/tickets/tones.ts`.
+  `tailwind.config.js`). Theme tokens live in `src/index.css`, including four `--tone-*`
+  colours that mark a ticket's status — mapped from `TicketStatus` in
+  `features/tickets/tones.ts` — and `--quoted` / `--quoted-foreground`, **the one pair
+  deliberately identical in both themes**: `TicketBody` puts a customer's HTML on that
+  white sheet when, and only when, the mail declares colours of its own. Measured
+  2026-12-16 on the dev database — 1 of 119 tickets had an HTML body and none declared a
+  colour — which is why the sheet is the exception and not the usual surface.
+  **Dark mode is a `dark` class on `<html>`, and the choice is made before React runs.**
+  An inline script in `index.html` weighs a stored `theme` against
+  `prefers-color-scheme` and sets the class, because a class set on mount shows one
+  frame of the wrong theme. `lib/theme.ts` is the pair that follows it: `readTheme`
+  reads *the class* rather than storage, so the "nobody has chosen yet" rule lives in
+  the script alone, and `applyTheme` writes both. `ThemeToggle` in `components/` is its
+  only caller and holds the `useState` that redraws the button.
   **Always write full class names** — never build class strings dynamically (they get
   purged silently).
 - **shadcn/ui:**
@@ -741,10 +753,21 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
 - `src/components/` — components **two or more** features or pages use
   (`AppShell`, `NavBar`, `ProtectedRoute`, `ErrorDialog`, `ErrorMessage`, `BackLink`,
   `PasswordInput`, `TablePagination`); `src/components/ui/` — shadcn (generated)
-  - **`AppShell` is the frame every signed-in page sits in** — `NavBar` as a sidebar from
-    `md` up (a top bar below it) and a padded column. Four pages wrote that frame out
-    by hand before it existed. Its one prop, `width`, is there because the pages disagree:
-    lists and the dashboard take `wide`, one ticket takes `reading`.
+  - **`AppShell` is the frame every signed-in page sits in** — a sticky `NavBar` across
+    the top and a padded column under it. Four pages wrote that frame out by hand before
+    it existed. Its one prop, `width`, is there because the pages disagree: lists and the
+    dashboard take `wide`, one ticket takes `reading`, since prose past about 80
+    characters a line stops being easy to read.
+    **It was a left sidebar for one commit** (2026-12-16) and the user asked for the top
+    bar back the same day. What the reversal left behind is `page-width.ts`: the bar is
+    full-bleed while the content is centred, so the two have to agree on one measure or
+    the bar's contents sit off the edge of what is under them. It is **its own module
+    rather than a const in either file**, because `AppShell` imports `NavBar` and the
+    other direction would make the pair circular — the third row of the survey table in
+    the root `CLAUDE.md`, two files that must agree, answered by giving the value one
+    home. `NavBar`'s `width` is **required**, not defaulted: its only caller is
+    `AppShell`, which always passes it, and a default would be a second answer nothing
+    reads.
   - **`ErrorMessage` is the clearest case this folder has of the rule working
     late rather than early** (2026-11-27). The same line —
     `{error && <p className="text-destructive mb-4">{error.message}</p>}` — was
@@ -848,7 +871,7 @@ Shared, monorepo-level rules live in [`../CLAUDE.md`](../CLAUDE.md).
     skeleton**, because a skeleton that lives apart from the thing it stands in for is
     free to drift from its shape.
     The chart's `chartConfig` uses one `color`, `--chart-1`, which is the ink in the light
-    theme and a light grey in the dark one, so it contrasts with the card in both. One
+    theme and a light blue in the dark one, so it contrasts with the card in both. One
     series, so **no legend** — a legend naming the only thing on screen says nothing.
   - **`useSummarizeTicket(id, target)` takes the target as a hook argument**, not as the
     `mutate` argument the way `useUpdateTicket` takes its change — and the deviation is

@@ -2005,8 +2005,15 @@ are left as they are; reasoning worth keeping goes to **Known gaps**.
   calls. Three gaps below.
 - ✅ **UI polish** (2026-12-16) — a cool-slate theme in IBM Plex Sans, four status
   colours (`features/tickets/tones.ts`) on the badge, a stripe down each ticket row and
-  two dashboard tiles, and `AppShell` putting every signed-in page beside a sidebar.
+  two dashboard tiles, and `AppShell` putting every signed-in page under one nav bar.
   No endpoint, no behaviour, and no on-screen wording changed.
+- ✅ **Dark mode, and the nav bar back on top** (2026-12-16) — a `dark` class on `<html>`
+  chosen by an inline script before the first paint, toggled from the nav bar and kept in
+  `localStorage`; the dark tokens are rebuilt from the same ink rather than left
+  greyscale. The sidebar that shipped hours earlier is gone at the user's word.
+  Deliberately absent: a toggle on `/login` (a signed-out visitor gets the system
+  preference), a third "follow the system" setting once a choice is stored, and any
+  server-side memory of it — the choice is per browser.
 - ⏭️ **Next** — Phase 4 is still what closed; the `Reply` model was pulled **out of
   Phase 6** on 2026-11-27 because its gap row had been "already real" for weeks, and
   `messageId` plus real RFC 5322 threading stayed there. **Four pieces of Phase 5 have now landed, out of
