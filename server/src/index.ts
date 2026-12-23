@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth.ts";
+import prisma from "./db.ts";
 import usersRouter from "./users/users.routes.ts";
 import agentsRouter from "./users/agents.routes.ts";
 import ticketsRouter from "./tickets/tickets.routes.ts";
@@ -75,10 +76,22 @@ app.use("/api/webhooks/inbound-email", inboundEmailRouter);
 // does not touch Postgres. That is exactly what playwright.config.ts wants from
 // it — a cheap "is the API listening yet" before a run starts — and a readiness
 // check that queried the database would make a test run fail for a reason the
-// test is not about. A real deployment wants the other kind too; that belongs
-// with the deployment work, not here.
+// test is not about. Readiness is the route below.
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// Readiness: it asks Postgres one question, so a process whose database has
+// gone away stops claiming it can serve. The catch is here because it changes
+// the answer to 503 rather than only producing a 500.
+app.get("/ready", async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: "ready" });
+  } catch (err) {
+    console.error("[GET /ready]", err);
+    res.status(503).json({ status: "unavailable" });
+  }
 });
 
 // Reports an error and passes it on, so what a caller receives is still the

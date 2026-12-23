@@ -1,0 +1,50 @@
+# Caddy serves the built SPA and proxies the API, so the browser sees one
+# origin and the session cookie is first-party. Railway terminates TLS in
+# front of this, which is why auto_https is off.
+{
+	admin off
+	persist_config off
+	auto_https off
+
+	log {
+		format json
+	}
+
+	servers {
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+}
+
+:{$PORT:3000} {
+	log {
+		format json
+	}
+
+	header {
+		# A ticket body is HTML a stranger mailed in. img-src and media-src
+		# stop a remote subresource in it reporting back when the ticket was
+		# opened; form-action stops it posting anywhere off this origin.
+		Content-Security-Policy "form-action 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Answers from Caddy alone. Without this the path falls through to
+	# index.html, which is a 200 whatever state the app is in.
+	handle /health {
+		respond "OK" 200
+	}
+
+	# Every call the SPA makes to its own API, over Railway's private network.
+	# The default assumes an API service named `server` listening on 3000; set
+	# BACKEND_HOST to its private domain and port if either differs.
+	handle /api/* {
+		reverse_proxy {$BACKEND_HOST:server.railway.internal:3000}
+	}
+
+	handle {
+		root * dist
+		encode gzip
+		file_server
+		try_files {path} /index.html
+	}
+}

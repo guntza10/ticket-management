@@ -107,12 +107,12 @@ Express 5 + TypeScript API on Node 24. Shared, monorepo-level rules live in
     `server/` gets a test runner, because that is the day a test could aim at them
     without HTTP.
 - **`index.ts` holds wiring, not routes:** middleware order, mounts, the error handler,
-  `listen`. **One handler is left in it.** `/health` stays: it is **liveness** — it
-  answers from the process alone, which is what `playwright.config.ts` polls before a run
-  and what a deployment healthcheck wants. A **readiness** check (one that queries
-  Postgres, so a server with a dead database stops claiming to be healthy) belongs with
-  the deployment work; adding it now would also make an E2E run fail for a reason no test
-  is about.
+  `listen`. **Two handlers are left in it.** `/health` is **liveness** — it answers from
+  the process alone, which is what `playwright.config.ts` polls before a run. `/ready` is
+  **readiness** — it asks Postgres one question, so a process whose database has gone
+  away stops claiming it can serve, and it is what `server/railway.json` points its
+  healthcheck at. It arrived with the deployment work on 2026-12-20, which this line said
+  it belonged with; the E2E run is untouched because nothing polls it.
   `GET /` was removed on 2026-11-09: it answered a fixed string and nothing, in the app
   or in the suite, ever called it. **`GET /api/me` was removed on 2026-11-19** for a
   sharper version of the same reason: it was not unused, it was used *only by the specs*,

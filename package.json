@@ -19,6 +19,9 @@
     "pretest:e2e:ui": "playwright install chromium",
     "test:client": "npm run test --workspace client"
   },
+  "engines": {
+    "node": "24.x"
+  },
   "devDependencies": {
     "@playwright/test": "^1.62.0",
     "@types/node": "^26.1.2",
