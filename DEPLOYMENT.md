@@ -115,7 +115,9 @@ VITE_SENTRY_DSN=<optional>
 - **`VITE_API_URL` is this service's own domain**, because the API answers on
   the same origin through the proxy. Vite compiles it into the bundle at build
   time, which is why `client/Dockerfile` declares it as an `ARG`. If the
-  deployed app calls `localhost:3000`, this variable did not reach the build.
+  variable does not reach the build, the build stops with
+  `VITE_API_URL is not set` rather than shipping a bundle that calls
+  `localhost:3000`.
 - **`BACKEND_HOST` overrides the Caddyfile's default** of
   `server.railway.internal:3000`. If the API service is named `server` and
   `PORT` is 3000, the default is already right and the variable is optional —
@@ -212,8 +214,6 @@ Nothing in this repo has been deployed to Railway yet, so the list below is what
 documentation rather than on something that was run. Each is a place to look first when
 the first deploy misbehaves.
 
-- **The Caddyfile has never been parsed by Caddy.** No `caddy validate`, no image build —
-  the Docker daemon was not running on the machine that wrote it.
 - **Every `${{...}}` reference variable, the Railway Config File path setting, and
   `RAILWAY_PRIVATE_DOMAIN`** come from Railway's docs and have not been exercised.
 - **Whether Railpack prunes dev dependencies**, which is the whole reason `prisma` is a
@@ -228,12 +228,28 @@ What *was* run, on the machine that wrote this: `npm ci --workspace client` and
 present in `dist/assets/*.js`; and `/health`, `/ready` and `/api/tickets` against a real
 local server.
 
+The client image was then built and run locally, standing in for Railway's private
+network with the dev API on the host:
+
+```bash
+docker build --build-arg VITE_API_URL=http://localhost:5173 -f client/Dockerfile -t ticket-client .
+docker run -d --name ticket-client -p 5173:3000 -e BACKEND_HOST=host.docker.internal:3000 ticket-client
+```
+
+Port 5173 is chosen so the page's origin equals the API's default `CLIENT_ORIGIN`. Against
+that container: `caddy validate` reports the Caddyfile valid, `/health` answers 200,
+`/api/tickets` answers the API's own 401 through the proxy, `/tickets/1` serves
+`index.html`, the CSP header is sent, and a sign-in through the proxy sets a session cookie
+that the next `/api/*` call is accepted with. A build with no `--build-arg` stops at the
+Dockerfile's `test -n` step with `VITE_API_URL is not set` and produces no image.
+
 ## Troubleshooting
 
 | Symptom | Cause |
 | --- | --- |
 | Build fails in `npm ci --workspace client` | `package-lock.json` and the `package.json` files disagree. Run `npm install --package-lock-only` and commit the result. |
-| The deployed app calls `http://localhost:3000` | `VITE_API_URL` did not reach the Docker build. Check it is set on the **client** service, and that the domain was generated before that build. |
+| Build fails with `VITE_API_URL is not set` | The variable is not set on the **client** service, so it never reached the Docker build as a build argument. |
+| The deployed app's `/api/*` calls go to the wrong address | `VITE_API_URL` reached the build but holds the wrong value. The likeliest cause is a domain generated *after* the build; whether Railway then expands `${{RAILWAY_PUBLIC_DOMAIN}}` to an empty string, leaving `https://`, is not verified. Redeploy the client once the domain exists. |
 | `/api/*` answers 502 | Caddy cannot reach the API. Check `BACKEND_HOST` matches the API's private domain *and* its `PORT`. |
 | Deploy stalls on the healthcheck | `/ready` is answering 503 — the API is up and Postgres is not. Check `DATABASE_URL`. |
 | Every signed-in page 401s | `CLIENT_ORIGIN` or `BETTER_AUTH_URL` names the wrong domain, so the cookie is set for an origin the browser never visits. |

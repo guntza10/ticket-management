@@ -1,11 +1,9 @@
 # The Docker build context is the repo root, so everything the image does not
 # need is excluded here. node_modules is the important one: the build installs
 # its own, so without this line every build uploads hundreds of MB it discards.
-node_modules
 **/node_modules
 
 # Build output — dist is rebuilt inside the image.
-dist
 **/dist
 build
 
@@ -14,7 +12,6 @@ server/src/generated
 
 # Secrets. Every value the image needs arrives as a build argument or a
 # service variable instead.
-.env
 **/.env
 **/.env.*
 
@@ -32,5 +29,4 @@ blob-report
 .playwright
 _resources
 *.log
-.DS_Store
 **/.DS_Store

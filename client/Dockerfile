@@ -21,9 +21,8 @@ COPY client client
 # build arguments.
 ARG VITE_API_URL
 ARG VITE_SENTRY_DSN
-ENV VITE_API_URL=$VITE_API_URL
-ENV VITE_SENTRY_DSN=$VITE_SENTRY_DSN
 
+RUN test -n "$VITE_API_URL" || (echo "VITE_API_URL is not set" && exit 1)
 RUN npm run build --workspace client
 
 
