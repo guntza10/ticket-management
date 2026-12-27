@@ -110,8 +110,8 @@ Express 5 + TypeScript API on Node 24. Shared, monorepo-level rules live in
   `listen`. **Two handlers are left in it.** `/health` is **liveness** — it answers from
   the process alone, which is what `playwright.config.ts` polls before a run. `/ready` is
   **readiness** — it asks Postgres one question, so a process whose database has gone
-  away stops claiming it can serve, and it is what `server/railway.json` points its
-  healthcheck at. It arrived with the deployment work on 2026-12-20, which this line said
+  away stops claiming it can serve, and it is the healthcheck path the `server` service is given in the Railway
+  dashboard (see `DEPLOYMENT.md`). It arrived with the deployment work on 2026-12-20, which this line said
   it belonged with; the E2E run is untouched because nothing polls it.
   `GET /` was removed on 2026-11-09: it answered a fixed string and nothing, in the app
   or in the suite, ever called it. **`GET /api/me` was removed on 2026-11-19** for a

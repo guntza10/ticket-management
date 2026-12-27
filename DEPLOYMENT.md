@@ -21,42 +21,86 @@ and silently fail elsewhere.
 
 | File | Read by | What it does |
 | --- | --- | --- |
-| [`server/railway.json`](server/railway.json) | `server` service | Railpack build, `prisma generate`, `prisma migrate deploy` before each deploy, healthcheck on `/ready`, watch paths |
-| [`client/railway.json`](client/railway.json) | `client` service | Points the build at `client/Dockerfile`, healthcheck on `/health`, watch paths |
 | [`client/Dockerfile`](client/Dockerfile) | `client` build | Node builds the SPA, Caddy serves it |
 | [`client/Caddyfile`](client/Caddyfile) | `client` runtime | Static files, SPA fallback, the `/api/*` proxy, the CSP header |
 | [`.dockerignore`](.dockerignore) | `client` build | Keeps `node_modules` and every `.env` out of the build context |
 | [`.node-version`](.node-version) + `engines.node` | both builds | Node 24, which the API needs — it runs TypeScript with no build step |
 
-Neither `railway.json` sits at the repo root, so **each service has to be told
-where its config file is** (step 2 and step 3 below).
+**Every other setting lives in the Railway dashboard, and the tables below are
+its only record.** There is no `railway.json`: Railway deprecated Config as
+Code, and a service that has never used it cannot opt in — the dashboard says
+so on the setting itself, and the docs say *"New services cannot opt into
+Config as Code."* The replacement is Infrastructure as Code
+(`.railway/railway.ts`, applied by the Railway CLI), which this repo does not
+use yet. So a value changed in the dashboard has to be changed here as well,
+or this file stops describing the deployment.
+
+**Create all three services before filling in any variable**, and name them
+exactly `Postgres`, `server` and `client`. A `${{...}}` reference names another
+service, and the server's `CLIENT_ORIGIN` reads the client's public domain.
 
 ## 1. Create the project and the database
 
-```bash
-# In the Railway dashboard: New Project → Deploy PostgreSQL
-```
+In the dashboard choose **Empty project** — not the prompt box, which hands the
+setup to Railway's agent — then **+ Add → Database → PostgreSQL**, named
+`Postgres`.
 
-Nothing else to configure. The service's `DATABASE_URL` is referenced by the
-API in step 2; `pg-boss` creates its own `pgboss` schema inside the same
-database on first boot.
+Nothing else to configure. `pg-boss` creates its own `pgboss` schema inside the
+same database on first boot.
 
 ## 2. The `server` service
 
-Add a service from this GitHub repo, then in **Settings**:
+**+ Add → GitHub Repo**, this repo, renamed `server`. In **Settings**:
 
-| Setting | Value | Why |
+| Section | Setting | Value |
 | --- | --- | --- |
-| Root Directory | `/` | The API imports `core/` by relative path and the workspaces lockfile is at the root. Setting `/server` breaks both. |
-| Railway Config File | `server/railway.json` | Railway looks for `/railway.json` otherwise. |
-| Public Networking | **none** | Leave the domain ungenerated. Only Caddy should reach it. |
+| Source | Root Directory | leave unset (`/`). The API imports `core/` by relative path and the workspaces lockfile is at the root; `/server` breaks both. |
+| Networking | Public Networking | **none** — do not generate a domain. Only Caddy should reach it. |
+| Build | Builder | Railpack |
+| Build | Build Command | `npm run db:generate --workspace server` — `server/src/generated` is gitignored |
+| Build | Watch Paths | `/server/**`, `/core/**`, `/package.json`, `/package-lock.json` |
+| Deploy | Start Command | `npm run start --workspace server` |
+| Deploy | Pre-deploy step | `npm run db:deploy --workspace server` — the migration, before the new process starts |
+| Deploy | Healthcheck Path | `/ready` |
 
-Watch paths are in the config file, so there is no dashboard step for them: a
-commit touching only `client/` does not rebuild the API, and the other way
-round.
+Leave **Serve as a Website** alone: the dashboard says it cannot be undone.
 
-Then set these variables (Railway's `${{...}}` is a reference to another
-service's variable — type it literally):
+The variables come in step 4, once the client's domain exists.
+
+## 3. The `client` service
+
+**+ Add → GitHub Repo**, the same repo, renamed `client`. In **Settings**:
+
+| Section | Setting | Value |
+| --- | --- | --- |
+| Source | Root Directory | leave unset (`/`). The Dockerfile copies `core/` and the root lockfile. |
+| Networking | Public Networking | **Generate Domain** — this is the app's address |
+| Build | Watch Paths | `/client/**`, `/core/**`, `/package.json`, `/package-lock.json`, `/.dockerignore` |
+| Deploy | Healthcheck Path | `/health` |
+
+No build or start command: the Dockerfile owns both. One variable can go in
+now, because it names no other service:
+
+```bash
+RAILWAY_DOCKERFILE_PATH=/client/Dockerfile
+```
+
+Railway only looks for a file named `Dockerfile` in the root directory, and the
+root has to stay `/`, so the path is given here instead.
+
+## 4. Two deploys
+
+**A generated domain does not exist until a deploy runs** — before that the
+dashboard shows *"Public domain will be generated"*, and there is nothing for
+`${{client.RAILWAY_PUBLIC_DOMAIN}}` to read. So:
+
+1. **Deploy once with no variables beyond the one above.** Both app services
+   fail, and that is the expected result: the client stops at the Dockerfile's
+   `VITE_API_URL is not set`, the server has no database URL or secrets. What
+   the deploy leaves behind is the client's real domain.
+2. **Set the variables below on both services, then deploy again.**
+
+`server`:
 
 ```bash
 DATABASE_URL=${{Postgres.DATABASE_URL}}
@@ -68,43 +112,13 @@ BETTER_AUTH_SECRET=<openssl rand -base64 32>
 WEBHOOK_SECRET=<openssl rand -base64 32>
 ADMIN_EMAIL=<your admin address>
 ADMIN_PASSWORD=<a real password>
-OPENAI_API_KEY=<sk-...>
-SENDGRID_API_KEY=<SG....>
-SENDGRID_FROM_EMAIL=<a verified Sender Identity>
+OPENAI_API_KEY=<optional>
+SENDGRID_API_KEY=<optional>
+SENDGRID_FROM_EMAIL=<optional, a verified Sender Identity>
 SENTRY_DSN=<optional>
 ```
 
-Four of those are load-bearing in ways the names do not show:
-
-- **`PORT=3000` is set by hand on purpose.** Railway would assign one, and the
-  Caddyfile has to name a port to proxy to. Change it here and change
-  `BACKEND_HOST` on the client in step 3.
-- **`CLIENT_ORIGIN` and `BETTER_AUTH_URL` are both the *client's* domain**, not
-  the API's. The browser only ever talks to that origin; `CLIENT_ORIGIN` feeds
-  CORS and Better Auth's CSRF check, and `BETTER_AUTH_URL` being `https://` is
-  what makes Better Auth mark the session cookie `Secure`.
-- **`BETTER_AUTH_SECRET` and `WEBHOOK_SECRET` stop the process from starting
-  when absent.** That is deliberate: a deploy missing either looks healthy
-  while signing cookies with a published default or refusing every delivery.
-- **`NODE_ENV=production` turns Better Auth's rate limiter on** (100 requests /
-  60s, stricter on sign-in). Nothing else in the app reads it except Sentry's
-  sample rates.
-
-`OPENAI_API_KEY`, `SENDGRID_API_KEY` and `SENTRY_DSN` are the three that may be
-absent. The server starts without them; what breaks is one button (visibly) and
-two background workers that log and retry.
-
-## 3. The `client` service
-
-Add a second service from the same repo, then in **Settings**:
-
-| Setting | Value | Why |
-| --- | --- | --- |
-| Root Directory | `/` | The Dockerfile copies `core/` and the root lockfile. |
-| Railway Config File | `client/railway.json` | Sets `dockerfilePath`. |
-| Public Networking | **Generate Domain** | This is the app's address. |
-
-Generate the domain **before the first build** — the next variable reads it.
+`client`:
 
 ```bash
 VITE_API_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
@@ -112,21 +126,31 @@ BACKEND_HOST=${{server.RAILWAY_PRIVATE_DOMAIN}}:3000
 VITE_SENTRY_DSN=<optional>
 ```
 
-- **`VITE_API_URL` is this service's own domain**, because the API answers on
-  the same origin through the proxy. Vite compiles it into the bundle at build
-  time, which is why `client/Dockerfile` declares it as an `ARG`. If the
-  variable does not reach the build, the build stops with
-  `VITE_API_URL is not set` rather than shipping a bundle that calls
-  `localhost:3000`.
+Load-bearing in ways the names do not show:
+
+- **`PORT=3000` is set by hand on purpose.** Railway would assign one, and
+  `BACKEND_HOST` has to name the port Caddy proxies to. Change one, change both.
+- **`CLIENT_ORIGIN` and `BETTER_AUTH_URL` are both the *client's* domain**, not
+  the API's. The browser only ever talks to that origin; `CLIENT_ORIGIN` feeds
+  CORS and Better Auth's CSRF check, and `BETTER_AUTH_URL` being `https://` is
+  what makes Better Auth mark the session cookie `Secure`.
+- **`BETTER_AUTH_SECRET` and `WEBHOOK_SECRET` stop the process from starting
+  when absent.** A deploy missing either would otherwise look healthy while
+  signing cookies with a published default or refusing every delivery.
+- **`NODE_ENV=production` turns Better Auth's rate limiter on** (100 requests /
+  60s, stricter on sign-in).
+- **`VITE_API_URL` is the client's own domain**, because the API answers on the
+  same origin through the proxy. Vite compiles it into the bundle, which is why
+  the Dockerfile declares it as an `ARG` — Railway passes a service variable to
+  a Dockerfile build only when an `ARG` of the same name asks for it.
 - **`BACKEND_HOST` overrides the Caddyfile's default** of
-  `server.railway.internal:3000`. If the API service is named `server` and
-  `PORT` is 3000, the default is already right and the variable is optional —
-  set it anyway, so renaming the service cannot silently break the proxy.
+  `server.railway.internal:3000`. With the service named `server` the default is
+  already right; set it anyway, so renaming the service cannot silently break
+  the proxy.
 
-## 4. First deploy
-
-Deploy `server` first. Its pre-deploy step runs `prisma migrate deploy`, so the
-tables exist before anything serves. Then deploy `client`.
+`OPENAI_API_KEY`, `SENDGRID_API_KEY` and `SENTRY_DSN` may be absent. The server
+starts without them; what breaks is one button (visibly) and background workers
+that log and retry.
 
 **Seed the first admin once, by hand** — nothing in the deploy does it, because
 a seed in a pre-deploy step would revive an account somebody deliberately
@@ -210,18 +234,24 @@ when it starts mattering.
 
 ## What has not been verified
 
-Nothing in this repo has been deployed to Railway yet, so the list below is what rests on
-documentation rather than on something that was run. Each is a place to look first when
-the first deploy misbehaves.
+The first deploy ran on 2026-12-27, and the two deploys above are what it did:
+all three services came up, and against the client's public domain `/health`
+answered `200` with the CSP header, `/api/tickets` answered the API's `401`
+through Caddy (`via: 1.1 Caddy`, `x-powered-by: Express`) with
+`access-control-allow-origin` set to that domain, `/tickets/1` served
+`index.html`, and `/ready` served `index.html` too. That settles the
+`${{...}}` references, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_DOCKERFILE_PATH` and a
+service variable reaching the Dockerfile's `ARG`. What is still open:
 
-- **Every `${{...}}` reference variable, the Railway Config File path setting, and
-  `RAILWAY_PRIVATE_DOMAIN`** come from Railway's docs and have not been exercised.
-- **Whether Railpack prunes dev dependencies**, which is the whole reason `prisma` is a
-  production dependency here.
-- **Which client IP Better Auth's rate limiter actually resolves**, which decides whether
-  it counts real callers or puts everyone in one bucket. Its own warning in the log is the
-  first thing to read on the first deploy; the Known-gaps row in `CLAUDE.md` carries the
-  mechanism and the fix.
+- **The seed and a browser sign-in** have not been run against the deployment,
+  so the session cookie's `Secure` flag and its domain are not yet observed.
+- **Which client IP Better Auth's rate limiter actually resolves**, which decides
+  whether it counts real callers or puts everyone in one bucket. Its own warning
+  in the server's log is the first thing to read; the Known-gaps row in
+  `CLAUDE.md` carries the mechanism and the fix.
+- **Whether Railpack prunes dev dependencies**, which is the whole reason
+  `prisma` is a production dependency here. The pre-deploy migration ran, which
+  is consistent with either answer.
 
 What *was* run, on the machine that wrote this: `npm ci --workspace client` and
 `npm run build --workspace client` from an empty tree, with `VITE_API_URL` confirmed
