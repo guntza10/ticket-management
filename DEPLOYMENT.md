@@ -156,11 +156,27 @@ that log and retry.
 a seed in a pre-deploy step would revive an account somebody deliberately
 deleted:
 
+Open the `server` service's **Console** tab, which is a shell inside the
+running container, and run:
+
 ```bash
-railway link                       # pick the project and environment
-railway ssh                        # pick the `server` service
-npm run db:seed --workspace server
+export PATH=/app/node_modules/.bin:/mise/installs/node/24/bin:/mise/shims:$PATH
+npm run db:seed --workspace server   # prints "Seeded user: <email> (role=admin)"
 ```
+
+The `export` is needed because that shell starts with a bare
+`/usr/local/sbin:…:/bin` and answers `npm: command not found`, while the
+server's own process (PID 1) carries Railpack's Node on its `PATH` — read off
+`/proc/1/environ` in the same shell. The service variables are present there
+already. `railway ssh -- <command>` reaches the same container from a
+terminal, but first wants an SSH key registered with the Railway account.
+
+**Do not seed with `railway run` from your own machine.** It runs the command
+locally with the service's variables injected, so `DATABASE_URL` is the
+private-network address, which Railway documents as being for connections
+from inside Railway; and `db:seed`'s `--env-file-if-exists=.env` would then
+fill in anything the deployment does not set — `AGENT_EMAIL` and
+`AGENT_PASSWORD` from a dev `.env` among them.
 
 The seed reads `ADMIN_EMAIL` / `ADMIN_PASSWORD`, and `AGENT_EMAIL` /
 `AGENT_PASSWORD` if both are set. Public sign-up is off, so this is the only
@@ -214,9 +230,12 @@ when it starts mattering.
   all. Until one of SendGrid's own security policies is adopted (ECDSA
   signature verification, or OAuth with a bearer token), tickets arrive only
   from a `curl` that knows `WEBHOOK_SECRET`.
-- **Outbound mail will not reach Gmail.** Mail is sent from a verified single
-  address, so the `From:` domain cannot align with SPF or DKIM. This needs a
-  domain of your own and SendGrid Domain Authentication — DNS work, no code.
+- **Outbound mail will not reach Gmail, and lands in Junk elsewhere.** Mail is
+  sent from a verified single address, so the `From:` domain cannot align with
+  SPF or DKIM. Gmail refuses it outright; a reply posted on the deployment on
+  2026-12-27 reached a Hotmail inbox's Junk folder, which fits Hotmail's
+  published `_dmarc` record of `p=none`. This needs a domain of your own and
+  SendGrid Domain Authentication — DNS work, no code.
 - **Nothing rate-limits the app's own routes**, including the two that spend
   money per call. Set a monthly budget cap on the OpenAI key; it is the only
   ceiling there is today.
@@ -243,12 +262,14 @@ through Caddy (`via: 1.1 Caddy`, `x-powered-by: Express`) with
 `${{...}}` references, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_DOCKERFILE_PATH` and a
 service variable reaching the Dockerfile's `ARG`. What is still open:
 
-- **The seed and a browser sign-in** have not been run against the deployment,
-  so the session cookie's `Secure` flag and its domain are not yet observed.
-- **Which client IP Better Auth's rate limiter actually resolves**, which decides
-  whether it counts real callers or puts everyone in one bucket. Its own warning
-  in the server's log is the first thing to read; the Known-gaps row in
-  `CLAUDE.md` carries the mechanism and the fix.
+- **The session cookie's `Secure` flag and its domain** have not been looked
+  at. The seed ran and an admin signed in through the browser; the cookie
+  itself was not inspected.
+- **Better Auth's rate limiter cannot resolve a client IP, and that is now
+  measured rather than predicted.** The first deploy's server log carries
+  *"Rate limiting could not determine a client IP and is falling back to a
+  single shared per-path bucket"*. The Known-gaps row in `CLAUDE.md` carries the
+  mechanism and the fix, which needs a real `x-forwarded-for` read first.
 - **Whether Railpack prunes dev dependencies**, which is the whole reason
   `prisma` is a production dependency here. The pre-deploy migration ran, which
   is consistent with either answer.
