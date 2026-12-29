@@ -2042,6 +2042,10 @@ are left as they are; reasoning worth keeping goes to **Known gaps**.
   list and the quick filters into `/tickets`. It is the first unit here that reads the
   database to *measure* rather than to list, which is why both gap rows it opened are
   about a number nothing records.
+- ⏹️ **Course finished, repo closed** (2026-12-29) — no further work is planned, so the
+  **Next** entry above records where it stopped rather than what comes next. The
+  Practice-mode reductions dated "until the course is finished" have expired; if work ever
+  resumes here, the first decision is which of them come back.
 
 ## Known gaps — deliberately deferred
 
